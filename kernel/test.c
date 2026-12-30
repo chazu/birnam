@@ -112,6 +112,62 @@ static void testReplaceSend(void)
   check(binds == 1, "and put it back");
 }
 
+/* ---- sites ---- */
+
+static long sends;
+static oop countingSend0(oop selector, oop receiver)	{ ++sends;  return bn_call0(bn.bind(selector, receiver), receiver); }
+static oop allArguments(oop closure, oop self, oop arguments)	{ return arguments; }
+static oop otherSlot(oop closure, oop self, oop name)	{ return s("computed"); }
+
+static void testSites(void)
+{
+  struct bn_entry *site= &bn_noEntry;
+  struct bn_place *get= &bn_noPlace, *set= &bn_noPlace, *missing= &bn_noPlace;
+  oop base= send("_delegated", bn_import("Object")), a= send("_delegated", base), b= send("_delegated", base);
+  oop x= s("x"), slotAt= s("_slotAt:"), slotAtPut= s("_slotAt:put:"), point= 0, other= 0;
+  oop (*oldSend0)(oop selector, oop receiver)= bn.send0;
+  define(base, "x", data("base"));
+  bn_site0(&site, x, a);
+  bn_site0(&site, x, a);
+  check(bn_site0(&site, x, a) == s("base") && site->vtable == bn_vtable(a), "a site remembers a method");
+  check(bn_site0(&site, x, b) == s("base"), "a site serves another family");
+  bn_site0(&site, x, a);
+  bn_site0(&site, x, a);
+  define(a, "x", data("a"));
+  check(site->vtable == 0 && bn_site0(&site, x, a) == s("a"), "a new method reaches the sites");
+  bn_site0(&site, x, a);
+  define(base, "x", data("changed"));
+  check(bn_site0(&site, x, a) == s("a") && bn_site0(&site, x, b) == s("changed"), "also one in the parent");
+  bn_site0(&site, x, a);
+  bn.send0= countingSend0;
+  bn_flush(0);
+  bn_site0(&site, x, a);
+  bn_site0(&site, x, a);
+  check(sends == 2, "a site does not hide a replaced send");
+  bn.send0= oldSend0;
+  bn_flush(0);
+  define(a, "y:", bn_collector(allArguments, 0));
+  site= &bn_noEntry;
+  bn_site1(&site, s("y:"), a, x);
+  check(sizeOf(bn_site1(&site, s("y:"), a, x)) == 1 && site == &bn_noEntry, "a site does not call a method with collected arguments");
+  check(bn_isError(bn_site0(&site, x, 0)), "a site gives an error for the word 0");
+
+  point= slots(bn_import("Object"), "x", "y");
+  bn_setSlot(&set, slotAtPut, point, x, s("one"));
+  bn_setSlot(&set, slotAtPut, point, x, s("two"));
+  bn_slot(&get, slotAt, point, x);
+  check(bn_slot(&get, slotAt, point, x) == s("two") && get->vtable == bn_vtable(point), "a site remembers a place");
+  other= send("clone", point);
+  bn_setSlot(&set, slotAtPut, other, x, s("three"));
+  check(bn_slot(&get, slotAt, other, x) == s("three") && bn_slot(&get, slotAt, point, x) == s("two"), "the place is in each object");
+  send1("_addSlot:", point, s("z"));
+  bn_setSlot(&missing, slotAtPut, point, s("z"), x);
+  check(bn_slot(&missing, slotAt, point, s("z")) == x && missing == &bn_noPlace, "an added slot has no place");
+  define(point, "_slotAt:", bn_closure1(otherSlot, 0));
+  check(bn_slot(&get, slotAt, point, x) == s("computed") && bn_slot(&get, slotAt, point, x) == s("computed"),
+	"a new method for slots reaches the sites");
+}
+
 /* ---- errors ---- */
 
 static struct bn_methodinfo failingInfo= { "failing", "Test", "test.c", 10 };
@@ -211,7 +267,7 @@ static oop escape(oop handlerObject)
   struct bn_handler handler;
   oop cell= bn_alloc(bn_vtable(bn_nil), sizeof(struct bn_home *));
   bn_openHome(&home);
-  if (setjmp(home.jump)) return home.result;
+  if (_setjmp(home.jump)) return home.result;
   *(struct bn_home **)cell= &home;
   define(handlerObject, "handle:", bn_closure1(leaveHome, cell));
   bn_pushHandler(&handler, handlerObject);
@@ -387,6 +443,7 @@ int main(int argc, char **argv)
   testKernel();
   testLookup();
   testReplaceSend();
+  testSites();
   testErrors();
   testStack();
   testControl();

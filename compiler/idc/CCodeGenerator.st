@@ -131,6 +131,14 @@ CCodeGenerator send: selector to: receiver with: arguments
     ^'bn.send', arguments size asString, '(', (self join: all), ')'
 ]
 
+"A static variable remembers the last method, or the last place of the slot."
+
+CCodeGenerator site: kind result: location call: function with: arguments
+[
+    self line: '  { static struct bn_', kind, ' *_site= &', (kind = 'entry' ifTrue: ['bn_noEntry'] ifFalse: ['bn_noPlace']),
+	';  ', (self place: location), '= ', function, '(&_site, ', (self join: arguments), '); }'
+]
+
 "The state vector is distance blocks away, or in this function."
 
 CCodeGenerator state: scope distance: distance offset: offset
@@ -154,12 +162,13 @@ CCodeGenerator store: value location: location	[ self line: '  ', value, '= ', (
 
 CCodeGenerator loadSlot: name of: receiver location: location
 [
-    self load: (self send: '_slotAt:' to: receiver with: (Array with: (self selector: name))) location: location
+    self site: 'place' result: location call: 'bn_slot' with: (Array with: (self selector: '_slotAt:') with: receiver with: (self selector: name))
 ]
 
 CCodeGenerator storeSlot: name of: receiver location: location
 [
-    self load: (self send: '_slotAt:put:' to: receiver with: (Array with: (self selector: name) with: (self place: location))) location: location
+    self site: 'place' result: location call: 'bn_setSlot'
+	 with: (Array with: (self selector: '_slotAt:put:') with: receiver with: (self selector: name) with: (self place: location))
 ]
 
 "---- literals ----"
@@ -215,7 +224,13 @@ CCodeGenerator send: aSendNode receiver: source result: target
     selector := self selector: aSendNode selector.
     receiver := self place: source.
     aSendNode superType isNil
-	ifTrue: [closure := 'bn.bind(', selector, ', ', receiver, ')']
+	ifTrue:
+	   [arguments size < 4
+		ifTrue:
+		   [all := OrderedCollection new.
+		    all add: selector; add: receiver; addAll: arguments.
+		    ^self site: 'entry' result: target call: 'bn_site', arguments size asString with: all].
+	    closure := 'bn.bind(', selector, ', ', receiver, ')']
 	ifFalse:
 	   [vtable := 't_', aSendNode superType mangled.
 	    aSendNode isSuper ifTrue: [vtable := '((struct bn_vtable *)', vtable, ')->delegate'].
@@ -365,7 +380,7 @@ CCodeGenerator endFunction	[ self line: '}' ]
 CCodeGenerator enter: tag
 [
     self line: '  struct bn_frame _frame __attribute__((cleanup(bn_leave)));
-  bn_enter(&_frame, &i_', tag asString, ');'
+  if (!bn_begin(&_frame, &i_', tag asString, ')) return bn_fullStack();'
 ]
 
 CCodeGenerator createState: scope
@@ -411,7 +426,7 @@ CCodeGenerator openHome
 [
     self line: '  struct bn_home _home __attribute__((cleanup(bn_closeHome)));
   bn_openHome(&_home);
-  if (setjmp(_home.jump)) return _home.result;'
+  if (_setjmp(_home.jump)) return _home.result;'
 ]
 
 CCodeGenerator debugLine: aPosition	[ self line: '  _frame.line= ', aPosition line asString, ';' ]

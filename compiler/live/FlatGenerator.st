@@ -233,7 +233,15 @@ FlatGenerator literalAt: tag
 
 FlatGenerator finishLiterals: aCode
 [
-    aCode tags do: [:pair | aCode literals at: pair first put: (self literalAt: pair second)]
+    aCode tags do: [:pair | aCode literals at: pair first put: (self literalAt: pair second)].
+    aCode instructionsDo: [:position :operation |
+	operation first == #block ifTrue: [self finish: (aCode words at: position + 2) in: aCode with: [:inner | inner flat]].
+	operation first == #jolt  ifTrue: [self finish: (aCode words at: position + 1) in: aCode with: [:jolt | jolt closureFor: aCode compiler: self]]]
+]
+
+FlatGenerator finish: index in: aCode with: aBlock
+[
+    aCode literals at: index put: (aBlock value: (aCode literals at: index))
 ]
 
 LiteralNode   object: gen	[ ^value ]
@@ -256,7 +264,7 @@ FlatGenerator makeBlock: aBlockNode
     outer level > 1 ifTrue: [flags := flags + BlockOuter].
     outer hasExports ifTrue: [flags := flags + BlockState].
     aBlockNode scope hasHome ifTrue: [flags := flags + (outer level = 1 ifTrue: [BlockHome] ifFalse: [BlockHomes])].
-    self write: #block with: (self place: aBlockNode location) with: (self literal: (blockCodes at: aBlockNode tag)) with: flags
+    self write: #block with: (self place: aBlockNode location) with: (code literal: (blockCodes at: aBlockNode tag)) with: flags
 ]
 
 "---- sends and returns ----"
@@ -323,4 +331,5 @@ FlatGenerator findGlobal: name		[]
 
 FlatGenerator globalNamed: name		[ ^self subclassResponsibility: 'globalNamed:' ]	"its _assoc"
 FlatGenerator valueOfGlobal: name	[ ^self subclassResponsibility: 'valueOfGlobal:' ]
+FlatGenerator error: message at: aPosition	[ ^self subclassResponsibility: 'error:at:' ]
 FlatGenerator blockFor: aCode		[ ^self subclassResponsibility: 'blockFor:' ]

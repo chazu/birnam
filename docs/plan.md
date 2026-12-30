@@ -13,16 +13,17 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Compile Pepsi methods to Jolt in memory
 4. Speed
    - [x] Flat form of a method
-   - [ ] An interpreter for the flat form that can start at any position
-   - [ ] Free the machine code of methods that nothing uses
-   - [ ] Record of assumptions, direct slot access and inline caches
+   - [x] An interpreter for the flat form that can start at any position
+   - [x] Free the machine code of methods that nothing uses
+   - [x] Sites: direct slot access and inline caches, in C and in machine code
 5. C libraries
    - [ ] Typed calls in Jolt: floating point, structures, `...`
    - [ ] `alien`: a grammar for C declarations, and wrapper modules
 6. Images
    - [ ] Write the objects as a shared library, and load it into a running system
 7. After the first version
-   - [ ] Optimizer with deoptimization
+   - [ ] Optimizer with deoptimization, and a record of assumptions for it
+   - [ ] Run new methods in the interpreter, and make machine code only for those that run often
    - [ ] Coroutines, first on one thread and then on several
    - [ ] A kernel in birnam
 

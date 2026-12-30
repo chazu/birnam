@@ -11,7 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { cacheSize= 1024, collects= -1, initialBindings= 4, reserve= 64 * 1024 };
+enum { cacheBits= 11, cacheSize= 1 << cacheBits, /* sets of two entries */ collects= -1, initialBindings= 4, reserve= 64 * 1024 };
 
 oop bn_nil, bn_true, bn_false, bn_retry;
 
@@ -118,12 +118,23 @@ void bn_enter(struct bn_frame *frame, struct bn_methodinfo *info)
 {
   struct bn_context *context= bn_context();
   frame->caller= context->frame;
+  frame->context= context;
   frame->info= info;
   frame->line= info->line;
   context->frame= frame;
 }
 
-void bn_leave(struct bn_frame *frame)			{ bn_context()->frame= frame->caller; }
+int bn_begin(struct bn_frame *frame, struct bn_methodinfo *info)
+{
+  struct bn_context *context= current;
+  uintptr_t here= (uintptr_t)frame;
+  frame->caller= context->frame;
+  frame->context= context;
+  frame->info= info;
+  frame->line= info->line;
+  context->frame= frame;
+  return here >= __atomic_load_n(&context->limit, __ATOMIC_RELAXED) || slowCheck(here);
+}
 
 void bn_openHome(struct bn_home *home)
 {
@@ -150,7 +161,7 @@ oop bn_return(struct bn_home *target, uintptr_t serial, oop value)
   context->handlers= home->handlers;
   setFloor(context, home->floor);
   home->result= value;
-  longjmp(home->jump, 1);
+  _longjmp(home->jump, 1);
 }
 
 /* ---- failures ---- */
@@ -405,19 +416,72 @@ const char *bn_familyName(oop object)
 
 /* ---- lookup ---- */
 
-static struct entry { oop vtable, selector, closure; } cache[cacheSize];
+struct bn_entry bn_noEntry= { 0, 0, 0, 0, 0 };
+struct bn_place bn_noPlace= { 0, 0, 0 };
 
-static struct entry *cacheEntry(oop vtable, oop selector)
+static struct set { struct bn_entry *first, *second; } cache[cacheSize];
+static unsigned present[256];		/* the number of entries for each hash of a selector */
+
+static unsigned *presence(oop selector)	{ return present + (((uintptr_t)selector >> 4) & 255); }
+
+static struct set *cacheSet(oop vtable, oop selector)
 {
-  return cache + ((((uintptr_t)vtable >> 4) ^ ((uintptr_t)selector >> 3)) & (cacheSize - 1));
+  return cache + bn_hash(vtable, selector, cacheBits);
+}
+
+static struct bn_entry *cached(oop vtable, oop selector)	/* or 0 */
+{
+  struct set *set= cacheSet(vtable, selector);
+  struct bn_entry *first= set->first, *second= set->second;
+  if (first && first->vtable == vtable && first->selector == selector) return first;
+  if (!second || second->vtable != vtable || second->selector != selector) return 0;
+  set->first= second;
+  set->second= first;
+  return second;
+}
+
+static void discard(struct bn_entry **place)
+{
+  struct bn_entry *entry= *place;
+  if (!entry) return;
+  __atomic_store_n(&entry->vtable, 0, __ATOMIC_RELEASE);
+  --*presence(entry->selector);
+  *place= 0;
+}
+
+static void remember(oop vtable, oop selector, oop closure)
+{
+  struct set *set= cacheSet(vtable, selector);
+  struct bn_entry *entry= bn_pointers(sizeof(*entry));
+  *entry= (struct bn_entry){ vtable, selector, closure, asClosure(closure)->method, asClosure(closure)->arity };
+  discard(&set->second);
+  set->second= set->first;
+  set->first= entry;
+  ++*presence(selector);
 }
 
 void bn_flush(oop selector)
 {
-  static const struct entry empty;
-  size_t i;
-  for (i= 0;  i < cacheSize;  ++i)
-    if (!selector || cache[i].selector == selector) cache[i]= empty;
+  if (!selector || *presence(selector))
+    for (size_t i= 0;  i < cacheSize;  ++i)
+      {
+	if (cache[i].first && (!selector || cache[i].first->selector == selector)) discard(&cache[i].first);
+	if (cache[i].second && (!selector || cache[i].second->selector == selector)) discard(&cache[i].second);
+      }
+  if (bn.flushed) bn.flushed(selector);
+}
+
+static int isStandard(void);
+
+void bn_fill(struct bn_entry **site, oop selector, oop vtable, int count)
+{
+  struct bn_entry *entry= vtable && isStandard() ? cached(vtable, selector) : 0;
+  *site= entry && entry->arity == count ? entry : &bn_noEntry;
+}
+
+void bn_fillPlace(struct bn_place **site, oop object, oop name)
+{
+  *site= object && bn.place && isStandard() ? bn.place(object, name) : &bn_noPlace;
 }
 
 static oop search(oop vtable, oop selector)		/* a _closure or nil */
@@ -441,13 +505,13 @@ static oop vtable__lookup_for_(oop closure, oop self, oop selector, oop receiver
 static oop find(oop selector, oop vtable, oop receiver)	/* a _closure, nil, or an _error */
 {
   oop lookup= 0, found= 0;
-  struct entry *entry= cacheEntry(vtable, selector);
-  if (entry->vtable == vtable && entry->selector == selector) return entry->closure;
+  struct bn_entry *entry= cached(vtable, selector);
+  if (entry) return entry->closure;
   lookup= search(bn_vtable(vtable), s_lookup_for_);
   if (lookup == defaultLookup)
     {
       found= search(vtable, selector);
-      if (found != bn_nil) *entry= (struct entry){ vtable, selector, found };
+      if (bn_isKindOf(found, closureVtable)) remember(vtable, selector, found);
       return found;
     }
   if (lookup == bn_nil) return bn_nil;		/* vtable is nil: the end of the chain */
@@ -456,22 +520,32 @@ static oop find(oop selector, oop vtable, oop receiver)	/* a _closure, nil, or a
   return wrongType("lookup:for: must answer a _closure or nil", vtable);
 }
 
+oop bn_lookup(oop vtable, oop selector)
+{
+  if (!isStandard() || search(bn_vtable(vtable), s_lookup_for_) != defaultLookup) return bn_nil;
+  return search(vtable, selector);
+}
+
 /* #doesNotUnderstand: answers a closure to call in place of the missing
  * method (it receives the original arguments), or bn_retry. */
 
+static oop fullStack(oop selector, oop receiver)
+{
+  struct bn_context *context= bn_context();
+  uintptr_t floor= context->floor;
+  oop answer= 0;
+  if (floor == context->low + reserve) stop("stack overflow while a stack overflow was handled", "");
+  setFloor(context, context->low + reserve);
+  answer= bn_fail("stackOverflow", "the stack is full", selector, receiver);
+  setFloor(context, floor);
+  return answer;
+}
+
+oop bn_fullStack(void)					{ return fullStack(bn_nil, bn_nil); }
+
 static inline __attribute__((always_inline)) oop bindFrom(oop selector, oop vtable, oop receiver)
 {
-  if (!check())
-    {
-      struct bn_context *context= bn_context();
-      uintptr_t floor= context->floor;
-      oop answer= 0;
-      if (floor == context->low + reserve) stop("stack overflow while a stack overflow was handled", "");
-      setFloor(context, context->low + reserve);
-      answer= bn_answering(bn_fail("stackOverflow", "the stack is full", selector, receiver));
-      setFloor(context, floor);
-      return answer;
-    }
+  if (!check()) return bn_answering(fullStack(selector, receiver));
   if (!receiver) return bn_answering(bn_fail("noObject", "the receiver is the word 0", selector, bn_nil));
   for (;;)
     {
@@ -753,7 +827,15 @@ static oop vtable___removeMethod_(oop closure, oop self, oop selector)
 
 /* ---- start-up ---- */
 
-struct bn_kernel bn= { bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8, callocate, callocate, 0 };
+#define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8
+
+struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0 };
+
+static int isStandard(void)		/* if not, compiled code must remember nothing */
+{
+  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0 };
+  return !memcmp(&bn, &standard, offsetof(struct bn_kernel, pointers));
+}
 
 void bn_method(oop vtable, const char *selector, oop closure)
 {

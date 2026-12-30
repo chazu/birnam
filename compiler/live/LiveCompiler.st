@@ -38,18 +38,11 @@ LiveSystem parentOf: anObject		"the vtable that the object's vtable delegates to
   return ((struct bn_vtable *)bn_vtable(v_anObject))->delegate;
 }
 
-LiveSystem closure: address arity: arity data: anObject
+LiveSystem blockFor: aFlat
 {
-  oop closure= bn_closure0(0, v_anObject);
-  ((struct bn_closure *)closure)->method= (bn_code)(intptr_t)bn_integerValue(v_address);
-  ((struct bn_closure *)closure)->arity= (int)bn_integerValue(v_arity);
-  return closure;
-}
-
-LiveSystem block: address arity: arity data: anObject
-{
-  oop block= bn_block((bn_code)(intptr_t)bn_integerValue(v_address), (int)bn_integerValue(v_arity), bn_nil, bn_nil, 0, 0);
-  ((struct bn_block *)block)->closure.data= v_anObject;
+  struct bn_flat *flat= (struct bn_flat *)v_aFlat;
+  oop block= bn_block(flat->code, flat->arity, bn_nil, bn_nil, 0, 0);
+  ((struct bn_block *)block)->closure.data= v_aFlat;
   return block;
 }
 
@@ -159,31 +152,23 @@ LiveGenerator for: aCompiler
 ]
 
 LiveGenerator actions			[ ^actions ]
+LiveGenerator error: message at: aPosition	[ ^compiler error: message at: aPosition ]
 LiveGenerator globalNamed: name		[ ^LiveSystem declare: name ]
 LiveGenerator valueOfGlobal: name	[ ^LiveSystem at: name ]
 
-LiveGenerator blockFor: aCode
-[
-    ^LiveSystem block: aCode machineCode address arity: aCode arity data: aCode
-]
+LiveGenerator blockFor: aCode	[ ^LiveSystem blockFor: aCode flat ]
 
-"The machine code of an inner block exists before the code that contains its address."
-
-LiveGenerator install
-[
-    functions do: [:each |
-	each machineCode isNil
-	    ifTrue:
-	       [self finishLiterals: each.
-		each machineCode: (FlatTranslator translate: each for: compiler) install]].
-    ^functions last
-]
+"The functions of the inner blocks exist before the code that makes the blocks."
 
 LiveGenerator closure
 [
-    | last |
-    last := self install.
-    ^LiveSystem closure: last machineCode address arity: (last isVariadic ifTrue: [-1] ifFalse: [last arity]) data: last
+    functions do: [:each |
+	each flat isNil
+	    ifTrue:
+	       [self finishLiterals: each.
+		compiler makesMachineCode ifTrue: [each machineCode: (FlatTranslator translate: each for: compiler) install].
+		each finish]].
+    ^functions last closure
 ]
 
 LiveGenerator install: aMethodNode
@@ -242,6 +227,8 @@ LiveGenerator can: old become: added from: base
 
 "---- the compiler ----"
 
+LiveMachineCode := [ true ]
+
 LiveCompiler : Compiler (
     makesNames		"true if an assignment can make a global name"
     value		"of the last statements"
@@ -255,6 +242,7 @@ LiveCompiler withSearchPaths: aCollection
     makesNames := false.
 ]
 
+LiveCompiler makesMachineCode		[ ^LiveMachineCode ]	"if not, the interpreter runs all functions"
 LiveCompiler makesNames			[ ^makesNames ]
 LiveCompiler makesNames: aBoolean	[  makesNames := aBoolean ]
 

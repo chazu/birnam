@@ -2,6 +2,7 @@
 # make test	all tests
 # make run FILE=x.st
 # make live	the prompt
+# make bench	times of some small programs
 
 OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
@@ -22,6 +23,9 @@ PURE	= $(patsubst %,compiler/idc/%.st,ParseNode Variable Scope Encoder VariableN
 	  $(patsubst %,compiler/jolt/%.st,JoltResource JoltInstruction JoltGrammar JoltCodeGenerator JoltARM64 JoltX86_64 \
 		JoltReader JoltCompiler)
 SELF	= Object OrderedCollection Parser SendNode CCodeGenerator JoltInstruction FlatTranslator
+# the tests that change to the interpreter, and at how many operations
+LEAVE	= language errors stop library numbers
+LAST	= 20
 REJECT	= $(patsubst tests/reject/%.st,%,$(wildcard tests/reject/*.st))
 
 all : $(LIBS) kernel
@@ -29,7 +33,8 @@ all : $(LIBS) kernel
 kernel :
 	$(MAKE) -C kernel all
 
-test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-self
+test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code \
+	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%)
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -89,6 +94,17 @@ $(TESTS:%=live-%) : live-% : all
 	@$(LIVE) tests/$*.st > build/live/$*.out 2>&1; echo "exit $$?" >> build/live/$*.out
 	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.out && echo "live: $*"
 
+# The interpreter runs all methods, or it continues methods that began in machine code.
+
+$(TESTS:%=interpret-%) : interpret-% : all
+	@mkdir -p build/live
+	@$(LIVE) -n tests/$*.st > build/live/$*.int 2>&1; echo "exit $$?" >> build/live/$*.int
+	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.int && echo "interpreted: $*"
+
+$(LEAVE:%=leave-%) : leave-% : all
+	@mkdir -p build/live
+	@tests/live/leave.sh "$(LIVE)" $(or $(wildcard tests/live/$*.out),tests/$*.out) tests/$*.st $* $(LAST)
+
 live-prompt : all
 	@mkdir -p build/live
 	@$(LIVE) -I tests/live < tests/live/prompt.in > build/live/prompt.out 2>&1; echo "exit $$?" >> build/live/prompt.out
@@ -98,6 +114,16 @@ live-jolt-code : all
 	@mkdir -p build/live
 	@$(LIVE) tests/live/jolt-code.st > build/live/jolt-code.out 2>&1; echo "exit $$?" >> build/live/jolt-code.out
 	@diff tests/live/jolt-code.out build/live/jolt-code.out && echo "live: Jolt code in methods"
+
+live-free : all
+	@mkdir -p build/live
+	@$(LIVE) tests/live/free.st > build/live/free.out 2>&1; echo "exit $$?" >> build/live/free.out
+	@diff tests/live/free.out build/live/free.out && echo "live: machine code that nothing uses goes away"
+
+interpret-jolt-code : all
+	@mkdir -p build/live
+	@$(LIVE) -n tests/live/jolt-code.st > build/live/jolt-code.int 2>&1; echo "exit $$?" >> build/live/jolt-code.int
+	@diff tests/live/jolt-code.out build/live/jolt-code.int && echo "interpreted: Jolt code in methods"
 
 # The compiler replaces its own methods two times, and then compiles some files.
 
@@ -112,6 +138,12 @@ run : all
 	@$(CC) $(CFLAGS) $(SHARED) build/run/$(basename $(notdir $(FILE))).c -lm -o build/run/$(basename $(notdir $(FILE))).so
 	@BIRNAM_PATH=build/lib:build/run $(BIRNAM) $(basename $(notdir $(FILE)))
 
+# times of some small programs, in machine code and in the interpreter
+
+bench : all
+	@echo "machine code";  $(LIVE) bench/bench.st
+	@echo "interpreter";  $(LIVE) -n bench/bench.st
+
 # the prompt
 
 live : all
@@ -120,4 +152,4 @@ live : all
 clean :
 	rm -rf build
 
-.PHONY : all kernel test test-kernel run live live-prompt live-jolt-code live-self clean
+.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code clean

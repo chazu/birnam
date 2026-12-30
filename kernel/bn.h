@@ -78,9 +78,12 @@ struct bn_kernel
   void *(*pointers)(size_t size);		/* zeroed memory that can hold oops, or 0 */
   void *(*bytes)(size_t size);			/* zeroed memory that never holds oops, or 0 */
   void (*pause)(void);				/* runs at a check when the limit is up; see bn_requestPause() */
+  struct bn_place *(*place)(oop object, oop name);	/* the fixed place of a slot, or &bn_noPlace.  0: there are none */
+  void (*flushed)(oop selector);		/* runs after bn_flush(), or 0 */
+  void (*whenFree)(void *memory, void (*action)(void *data), void *data);	/* runs action when nothing refers to memory.  0: never */
 };
 
-extern struct bn_kernel bn;
+extern struct bn_kernel bn;	/* after a change of bind or a send, call bn_flush(0): compiled code remembers answers */
 
 /* Set bn.pointers and bn.bytes first, or keep the default (calloc).  A
  * collector must accept pointers one word past the start of a block. */
@@ -151,12 +154,32 @@ oop bn_call8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oo
 oop bn_apply(oop closure, oop self, oop arguments);	/* arguments is a _vector */
 
 void bn_flush(oop selector);				/* forget cached methods; 0: all of them */
+oop  bn_lookup(oop vtable, oop selector);		/* the method that every receiver gets, or nil if that is not certain */
+
+/* A site is a word in compiled code that remembers the last method.  It points
+ * to an entry of the cache.  When the entry is not valid any more, its vtable
+ * becomes 0, and nothing else in it changes.  So one comparison is sufficient,
+ * and a change of a method reaches all sites. */
+
+static inline size_t bn_hash(oop a, oop b, int bits)
+{
+  return ((((uintptr_t)a >> 4) + (uintptr_t)b * 3) * (uintptr_t)0x9E3779B97F4A7C15u) >> (64 - bits);
+}
+
+struct bn_entry { oop vtable, selector, closure;  bn_code method;  int arity; };
+struct bn_place { oop vtable, name;  size_t offset; };	/* offset: from the payload, in words */
+
+extern struct bn_entry bn_noEntry;
+extern struct bn_place bn_noPlace;
+
+void bn_fill(struct bn_entry **site, oop selector, oop vtable, int count);	/* if the method takes count arguments */
+void bn_fillPlace(struct bn_place **site, oop object, oop name);
 
 /* ---- the state of one computation ---- */
 
 struct bn_methodinfo { const char *name, *type, *file;  int line; };
 
-struct bn_frame	  { struct bn_frame *caller;  struct bn_methodinfo *info;  int line; };
+struct bn_frame	  { struct bn_frame *caller;  struct bn_methodinfo *info;  struct bn_context *context;  int line; };
 struct bn_handler { struct bn_handler *outer;  oop handler; };
 
 struct bn_home					/* where a non-local return arrives */
@@ -194,11 +217,21 @@ void bn_requestPause(struct bn_context *context);
 /* frame.line= 12;  records the current line */
 
 void bn_enter(struct bn_frame *frame, struct bn_methodinfo *info);
-void bn_leave(struct bn_frame *frame);
+
+/* A computation has the same context from its start to its end. */
+
+static inline void bn_leave(struct bn_frame *frame)	{ frame->context->frame= frame->caller; }
+
+/* A call through a site does not make the check, so each compiled function
+ * begins with it:
+ *   if (!bn_begin(&frame, &info)) { answer= bn_fullStack(); bn_leave(&frame); return answer; } */
+
+int  bn_begin(struct bn_frame *frame, struct bn_methodinfo *info);	/* bn_enter() and bn_check() */
+oop  bn_fullStack(void);			/* the _error */
 
 /*   struct bn_home home;
  *   bn_openHome(&home);
- *   if (setjmp(home.jump)) return home.result;	 (bn_return has closed it)
+ *   if (_setjmp(home.jump)) return home.result;	 (bn_return has closed it)
  *   ...
  *   bn_closeHome(&home);			 before each ordinary return
  *
@@ -262,6 +295,61 @@ static inline int bn_test(oop value)
   return bn_isError(value) ? -1 : 1;
 }
 
+/* ---- sends from compiled code ---- */
+
+#define BN_VTABLE(OBJECT)	(((oop *)(OBJECT))[-1])
+#define BN_HIT(ENTRY, RECEIVER)	((RECEIVER) && __builtin_expect((ENTRY)->vtable == BN_VTABLE(RECEIVER), 1))
+
+static inline oop bn_site0(struct bn_entry **site, oop selector, oop r)
+{
+  struct bn_entry *entry= *site;
+  if (BN_HIT(entry, r)) return ((bn_method0)entry->method)(entry->closure, r);
+  bn_fill(site, selector, bn_vtable(r), 0);
+  return bn.send0(selector, r);
+}
+
+static inline oop bn_site1(struct bn_entry **site, oop selector, oop r, oop a)
+{
+  struct bn_entry *entry= *site;
+  if (BN_HIT(entry, r)) return ((bn_method1)entry->method)(entry->closure, r, a);
+  bn_fill(site, selector, bn_vtable(r), 1);
+  return bn.send1(selector, r, a);
+}
+
+static inline oop bn_site2(struct bn_entry **site, oop selector, oop r, oop a, oop b)
+{
+  struct bn_entry *entry= *site;
+  if (BN_HIT(entry, r)) return ((bn_method2)entry->method)(entry->closure, r, a, b);
+  bn_fill(site, selector, bn_vtable(r), 2);
+  return bn.send2(selector, r, a, b);
+}
+
+static inline oop bn_site3(struct bn_entry **site, oop selector, oop r, oop a, oop b, oop c)
+{
+  struct bn_entry *entry= *site;
+  if (BN_HIT(entry, r)) return ((bn_method3)entry->method)(entry->closure, r, a, b, c);
+  bn_fill(site, selector, bn_vtable(r), 3);
+  return bn.send3(selector, r, a, b, c);
+}
+
+/* #_slotAt: and #_slotAt:put: */
+
+static inline oop bn_slot(struct bn_place **site, oop selector, oop r, oop name)
+{
+  struct bn_place *entry= *site;
+  if (BN_HIT(entry, r)) return ((oop *)r)[entry->offset];
+  bn_fillPlace(site, r, name);
+  return bn.send1(selector, r, name);
+}
+
+static inline oop bn_setSlot(struct bn_place **site, oop selector, oop r, oop name, oop value)
+{
+  struct bn_place *entry= *site;
+  if (BN_HIT(entry, r)) return ((oop *)r)[entry->offset]= value;
+  bn_fillPlace(site, r, name);
+  return bn.send2(selector, r, name, value);
+}
+
 /* ---- ordinary objects (object.c) ---- */
 
 /* The kernel does not know how these store their slots.  Compiled code uses
@@ -269,11 +357,44 @@ static inline int bn_test(oop value)
 
 void bn_initObjects(void);
 
+/* ---- the flat form of functions (flat.c) ---- */
+
+/* The payload of a _flat.  It is the data of the closure that runs it. */
+
+struct bn_flat
+{
+  bn_code code;					/* 0 in bn_flat(): the interpreter */
+  oop owner;					/* what the compiler wants to keep with it */
+  oop literals;					/* a _vector */
+  uint32_t *words;
+  size_t size;					/* the number of words */
+  int arity;					/* as in a closure */
+  int parameters;				/* the number of parameters with names */
+  int locations;				/* the number of words for values in the frame */
+  int state;					/* the location of the state vector, or 0 */
+  int next;					/* the location of the index of the next argument, or 0 */
+  int home;					/* true if a block returns to this function */
+  struct bn_methodinfo info;
+};
+
+enum { bn_blockOuter= 1, bn_blockState= 2, bn_blockHome= 4, bn_blockHomes= 8 };
+
+extern const char *bn_operations[];		/* the names of the operations and the kinds of their operands */
+
+oop bn_flat(const struct bn_flat *flat);
+oop bn_flatClosure(oop code);
+
+/* Continue at a position (from 1) of a call that began somewhere else.  Who
+ * began it also ends it, and answers the value of bn_run(). */
+
+oop bn_run(oop code, oop *locations, struct bn_frame *frame, struct bn_home *home, size_t position);
+
 /* ---- machine code (code.c) ---- */
 
 void *bn_codeAllocate(size_t size);		/* memory that the processor can execute.  Stops the program if there is none */
 void  bn_codeWrite(void *to, const void *from, size_t size);	/* the only way to change it */
 void  bn_codeFree(void *code);
+size_t bn_codeSize(void);			/* the number of bytes in use */
 
 /* ---- the collector (collector.c) ---- */
 

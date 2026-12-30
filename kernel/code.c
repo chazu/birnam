@@ -38,6 +38,7 @@
 struct hole { char *address;  size_t size;  struct hole *next; };
 
 static struct hole *holes= 0;		/* in the order of the addresses */
+static size_t used= 0;
 static pthread_mutex_t lock= PTHREAD_MUTEX_INITIALIZER;
 
 static void stop(const char *reason)
@@ -107,6 +108,7 @@ void *bn_codeAllocate(size_t size)
       *link= hole->next;
       free(hole);
     }
+  used += size;
   bn_codeWrite(block, &size, sizeof(size));
   pthread_mutex_unlock(&lock);
   return block + ALIGN;
@@ -119,5 +121,15 @@ void bn_codeFree(void *code)
   memcpy(&size, block, sizeof(size));
   pthread_mutex_lock(&lock);
   release(block, size);
+  used -= size;
   pthread_mutex_unlock(&lock);
+}
+
+size_t bn_codeSize(void)
+{
+  size_t size= 0;
+  pthread_mutex_lock(&lock);
+  size= used;
+  pthread_mutex_unlock(&lock);
+  return size;
 }

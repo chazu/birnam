@@ -15,7 +15,6 @@ JoltTest check: text with: a with: b is: expected
     code := [JoltCompiler compile: text] onError: [:error | text put.  ': ' put.  error message asString putln.  failures := failures + 1.  ^self].
     value := code callWith: a with: b.
     value = expected ifFalse: [failures := failures + 1.  text put.  ' -> ' put.  value println].
-    code free.
 ]
 
 JoltTest check: text is: expected	[ self check: text with: 0 with: 0 is: expected ]
@@ -155,7 +154,6 @@ JoltTest random: seed
 	    [failures := failures + 1.
 	     ('seed ', seed printString, ' a ', a printString, ' b ', b printString, ' expected ', expected printString, ' value ', value printString) putln.
 	     failures < 3 ifTrue: [(JoltCompiler print: form) putln]]].
-    code free.
 ]
 
 "(six a b c d) is a call"

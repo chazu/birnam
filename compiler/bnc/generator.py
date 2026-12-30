@@ -77,6 +77,12 @@ class Generator:
     def send_code(self, selector, receiver, *arguments):
         return f"bn.send{len(arguments)}({', '.join([self.selector(selector), receiver, *arguments])})"
 
+    def site(self, kind, result, function, arguments):
+        """A static variable remembers the last method, or the last place of the slot."""
+        empty = "bn_noEntry" if kind == "entry" else "bn_noPlace"
+        call = f"{function}({', '.join(['&_site', *arguments])})"
+        self.line(f"  {{ static struct bn_{kind} *_site= &{empty};  _{result}= {call}; }}")
+
     def state(self, scope, distance, offset):
         """The state vector is "distance" blocks away, or in this function."""
         if distance == 0:
@@ -141,6 +147,9 @@ class Generator:
             closure = f"bn.bindIn({selector}, {vtable}, {receiver})"
         else:
             closure = f"bn.bind({selector}, {receiver})"
+            if count < 4:
+                self.site("entry", result, f"bn_site{count}", [selector, receiver, *arguments])
+                return
         if count > 8:
             code = f"bn_apply({closure}, {receiver}, {self.vector(arguments)})"
         elif send.super_type:
@@ -242,7 +251,7 @@ class Generator:
     def enter(self, tag):
         """The frame goes away at every return, also at one in C code from the source."""
         self.line("  struct bn_frame _frame __attribute__((cleanup(bn_leave)));")
-        self.line(f"  bn_enter(&_frame, &i_{tag});")
+        self.line(f"  if (!bn_begin(&_frame, &i_{tag})) return bn_fullStack();")
 
     def create_state(self, scope):
         if scope.has_exports:
@@ -277,7 +286,7 @@ class Generator:
     def open_home(self):
         self.line("  struct bn_home _home __attribute__((cleanup(bn_closeHome)));")
         self.line("  bn_openHome(&_home);")
-        self.line("  if (setjmp(_home.jump)) return _home.result;")
+        self.line("  if (_setjmp(_home.jump)) return _home.result;")
 
     def debug_line(self, position):
         self.line(f"  _frame.line= {position.line};")

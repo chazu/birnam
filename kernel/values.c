@@ -84,6 +84,7 @@ void bn_initValues(void)
   bn_export("_string",	  bytes(stringVtable= family(object), 0, 0));
   bn_export("_byteArray", bytes(bytesVtable= family(object), 0, 0));
   blockVtable= family(bn_import("_closure"));
+  bn_export("_flat",	  bn_alloc(family(object), sizeof(struct bn_flat)));
   bn_export("_block",	  bn_block((bn_code)value0, 0, bn_nil, bn_nil, 0, 0));
 
   bn_method(blockVtable, "value",		 bn_closure0(value0, 0));

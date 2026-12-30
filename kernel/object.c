@@ -106,6 +106,51 @@ static oop *place(oop object, oop name)
   return 0;
 }
 
+/* ---- places for compiled code ---- */
+
+/* A fixed slot has the same place in all objects with the same vtable.  This
+ * is true until the family gets another method for the messages.  A slot
+ * without a fixed place never gets one, so this remembers that also. */
+
+enum { placeBits= 12, placeCount= 1 << placeBits };	/* the entry n can also be at n ^ 1 */
+
+#define NO_PLACE	SIZE_MAX	/* the offset if the slot has no fixed place */
+
+static struct bn_place *places[placeCount];
+static oop s_slotAt_, s_slotAt_put_, standardGet, standardPut;
+
+static struct bn_place *findPlace(oop object, oop name)
+{
+  oop vtable= bn_vtable(object), *slot= 0;
+  size_t index= bn_hash(vtable, name, placeBits), offset= NO_PLACE;
+  struct bn_place *known= 0;
+  for (size_t i= 0;  i < 2;  ++i)
+    if ((known= places[index ^ i]) && known->vtable == vtable && known->name == name)
+      return known->offset == NO_PLACE ? &bn_noPlace : known;
+  if (bn_lookup(vtable, s_slotAt_) == standardGet && bn_lookup(vtable, s_slotAt_put_) == standardPut && layoutOf(object))
+    {
+      slot= place(object, name);
+      if (slot >= asObject(object)->slots && slot < asObject(object)->slots + sizeOf(layoutOf(object)->fixed))
+	offset= (size_t)(slot - (oop *)object);
+    }
+  if ((known= places[index ^ 1])) known->vtable= 0;
+  places[index ^ 1]= places[index];
+  places[index]= known= bn_pointers(sizeof(*known));
+  *known= (struct bn_place){ vtable, name, offset };
+  return offset == NO_PLACE ? &bn_noPlace : known;
+}
+
+static void flushed(oop selector)
+{
+  if (selector && selector != s_slotAt_ && selector != s_slotAt_put_) return;
+  for (size_t i= 0;  i < placeCount;  ++i)
+    if (places[i])
+      {
+	__atomic_store_n(&places[i]->vtable, 0, __ATOMIC_RELEASE);
+	places[i]= 0;
+      }
+}
+
 static oop noSlot(oop object, oop name)	{ return bn_fail("noSlot", "the object has no slot with this name", name, object); }
 
 static oop slotAt_(oop closure, oop self, oop name)
@@ -216,8 +261,12 @@ void bn_initObjects(void)
   vectorVtable= bn_vtable(bn_vector(0, 0));
   vtable= newFamily(bn_vtable(bn_import("_object")), bn_nil, bn_vector(0, 0));
   object= newObject(vtable, bn_vector(0, 0));
-  bn_method(vtable, "_slotAt:",	    bn_closure1(slotAt_, 0));
-  bn_method(vtable, "_slotAt:put:", bn_closure2(slotAt_put_, 0));
+  s_slotAt_= bn_intern("_slotAt:");
+  s_slotAt_put_= bn_intern("_slotAt:put:");
+  bn_method(vtable, "_slotAt:",	    standardGet= bn_closure1(slotAt_, 0));
+  bn_method(vtable, "_slotAt:put:", standardPut= bn_closure2(slotAt_put_, 0));
+  bn.place= findPlace;
+  bn.flushed= flushed;
   bn_method(vtable, "_slotNames",   bn_closure0(slotNames, 0));
   bn_method(vtable, "_addSlot:",    bn_closure1(addSlot_, 0));
   bn_method(vtable, "_slots:",	    bn_closure1(slots_, 0));

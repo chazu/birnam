@@ -28,6 +28,7 @@ FlatTranslator : Object (
     frame		"the JoltLocal with all locations"
     active home		"the struct bn_frame and the struct bn_home"
     scratch
+    entry		"the bn_entry or the bn_place of the current operation"
     position		"of the next word in the code"
     labels		"Dictionary from positions"
 )
@@ -71,21 +72,21 @@ FlatTranslator valueOffset	{ OFFSET(struct bn_assoc, value); }
 FlatTranslator delegateOffset	{ OFFSET(struct bn_vtable, delegate); }
 FlatTranslator elementsOffset	{ OFFSET(struct bn_vector, elements); }
 FlatTranslator dataOffset	{ OFFSET(struct bn_block, closure.data); }
+FlatTranslator contextOffset	{ OFFSET(struct bn_frame, context); }
+FlatTranslator callerOffset	{ OFFSET(struct bn_frame, caller); }
+FlatTranslator activeOffset	{ OFFSET(struct bn_context, frame); }
+FlatTranslator limitOffset	{ OFFSET(struct bn_context, limit); }
+FlatTranslator closureOffset	{ OFFSET(struct bn_entry, closure); }
+FlatTranslator methodOffset	{ OFFSET(struct bn_entry, method); }
+FlatTranslator placeOffset	{ OFFSET(struct bn_place, offset); }
 FlatTranslator outerOffset	{ OFFSET(struct bn_block, outer); }
 FlatTranslator stateOffset	{ OFFSET(struct bn_block, state); }
 FlatTranslator homeOffset	{ OFFSET(struct bn_block, home); }
 FlatTranslator blockSerialOffset { OFFSET(struct bn_block, serial); }
 
-"In some systems setjmp is a macro, so this is the function that belongs to the longjmp in the kernel."
+"_setjmp does not save the signal mask, so it makes no system call."
 
-FlatTranslator setjmpAddress
-{
-#if defined(__APPLE__)
-  return bn_integer((int64_t)(intptr_t)setjmp);
-#else
-  return bn_integer((int64_t)(intptr_t)_setjmp);
-#endif
-}
+FlatTranslator setjmpAddress	{ return bn_integer((int64_t)(intptr_t)_setjmp); }
 
 FlatTranslator integer: n		[ ^function integer: n ]
 FlatTranslator object: o		[ ^function object: o ]
@@ -114,18 +115,27 @@ FlatTranslator collect: count with: aBlock
 
 FlatTranslator prologue
 [
-    | parameters info |
+    | parameters info start |
     parameters := self collect: code firstTemporary with: [function parameter].
     frame   := function localWords: code size.
     active  := function localWords: self frameWords.
     scratch := function local.
-    code hasHome ifTrue: [home := function localWords: self homeWords].
+    entry := function local.
     parameters doWithIndex: [:parameter :index | self at: index - 1 put: parameter value].
     code firstTemporary to: code size - 1 do: [:location | self at: location put: (self object: nil)].
     code nextLocation notNil ifTrue: [self at: code nextLocation put: (self integer: code arity)].
     info := self infoName: code name type: code typeName file: code file line: code line.
     function keep: code name; keep: code typeName; keep: code file.
-    self add: (self call: 'bn_enter' with: (Array with: active address with: (self object: info))) dropped
+    start := JoltLabel new.
+    self add: (BRNZ if: (self truth: (self call: 'bn_begin' with: (Array with: active address with: (self object: info)))) to: start);
+	 returnValue: (self call: 'bn_fullStack' with: #());
+	 add: start.
+    code hasHome ifTrue: [home := function localWords: self homeWords]
+]
+
+FlatTranslator truth: insn	"a C function that answers an int gives 32 bits"
+[
+    ^ANDI4 lhs: insn rhs: (self integer: 4294967295)
 ]
 
 FlatTranslator infoName: name type: type file: file line: line
@@ -146,23 +156,57 @@ FlatTranslator returnSequence: insn	"insn runs before the frame becomes inactive
     block add: (scratch set: insn) dropped.
     home notNil ifTrue: [block add: (self call: 'bn_closeHome' with: (Array with: home address)) dropped].
     ^block
-	add: (self call: 'bn_leave' with: (Array with: active address)) dropped;
+	add: (ASGNI8			"bn_leave()"
+		lhs: (function load: active address offset: self callerOffset)
+		rhs: (ADDI4 lhs: (function load: active address offset: self contextOffset) rhs: (self integer: self activeOffset))) dropped;
 	add: (RETI4 lhs: scratch value);
 	yourself
 ]
 
 FlatTranslator returnValue: insn	[ self add: (self returnSequence: insn) ]
 
+"The kernel's interpreter continues this call.  It uses the same locations, frame and home."
+
+FlatTranslator continueInInterpreter
+[
+    self returnValue: (self call: 'bn_run' with:
+	(OrderedCollection new
+	    add: (function load: (self at: 0) offset: self dataOffset);
+	    add: (self addressAt: 0);
+	    add: active address;
+	    add: (home isNil ifTrue: [self integer: 0] ifFalse: [home address]);
+	    add: (self integer: position);
+	    yourself))
+]
+
+"For tests: if this is a number n, each function leaves its machine code before the operation n.  A
+ shorter function starts to count again.  A home must be open first."
+
+FlatLeave := [ nil ]
+
+FlatTranslator leavePosition
+[
+    | positions |
+    FlatLeave isNil ifTrue: [^0].
+    positions := OrderedCollection new.
+    code instructionsDo: [:start :operation |
+	operation first == #openHome ifTrue: [positions := OrderedCollection new] ifFalse: [positions add: start]].
+    positions isEmpty ifTrue: [^0].
+    ^positions at: FlatLeave - 1 \\ positions size + 1
+]
+
 FlatTranslator body
 [
-    | words |
+    | words leave |
     words := code words.
+    leave := self leavePosition.
     position := 1.
     [position <= words size]
 	whileTrue:
 	   [| label |
 	    label := labels at: position ifAbsent: [nil].
 	    label notNil ifTrue: [self add: label].
+	    position = leave ifTrue: [self continueInInterpreter].
 	    self perform: (FlatMessages at: self next)].
     (labels at: position ifAbsent: [nil]) ifNotNil: [:last | self add: last]
 ]
@@ -221,52 +265,153 @@ FlatTranslator x_makeState
     self at: to put: (self call: 'bn_vector' with: (Array with: (self integer: self next) with: (self integer: 0)))
 ]
 
+"---- sites ----"
+
+"A site is a word that points to an entry of the kernel's cache.  If the first word of the entry is
+ the vtable of the receiver, the entry is correct.  Then the code calls the method, or reads the
+ slot, without a search."
+
+FlatTranslator newSite: name
+[
+    ^function addressOf: (function keep: (self siteWith: (function symbolNamed: name)))
+]
+
+FlatTranslator siteWith: address
+{
+  oop site= bn_alloc(bn_vtable(bn_import("_object")), sizeof(oop));
+  *(int64_t *)site= bn_integerValue(v_address);
+  return site;
+}
+
+FlatTranslator site: address
+[
+    self add: (entry set: (function load: (self integer: address) offset: 0)) dropped
+]
+
+FlatTranslator ifNot: receiver hasEntryGoto: slow
+[
+    self add: (BRZ if: (self at: receiver) to: slow).
+    self ifNotEntryOf: (function load: (self at: receiver) offset: -8) goto: slow
+]
+
+FlatTranslator ifNotEntryOf: vtable goto: slow
+[
+    self add: (BRNZ if: (NEI4 lhs: (function load: entry value offset: 0) rhs: vtable) to: slow)
+]
+
+FlatTranslator vtableOf: receiver	[ ^self call: 'bn_vtable' with: (Array with: (self at: receiver)) ]
+
+FlatTranslator placeIn: receiver	"the address of the slot"
+[
+    ^ADDI4 lhs: (self at: receiver) rhs: (SHLI4 lhs: (function load: entry value offset: self placeOffset) rhs: (self integer: 3))
+]
+
+FlatTranslator slot: receiver name: name fast: aBlock slow: anotherBlock
+[
+    | site slow end |
+    slow := JoltLabel new.
+    end := JoltLabel new.
+    site := self newSite: 'bn_noPlace'.
+    self site: site; ifNot: receiver hasEntryGoto: slow.
+    aBlock value.
+    self add: (BRA to: end);
+	 add: slow;
+	 add: (self call: 'bn_fillPlace' with: (Array with: (self integer: site) with: (self at: receiver) with: (self object: name))) dropped.
+    anotherBlock value.
+    self add: end
+]
+
 FlatTranslator x_slot
 [
-    | to receiver |
+    | to receiver name |
     to := self next.
-    receiver := self nextValue.
-    self at: to put: (function send: #_slotAt: to: receiver with: (Array with: (self object: self nextLiteral)))
+    receiver := self next.
+    name := self nextLiteral.
+    self slot: receiver name: name
+	 fast: [self at: to put: (INDIRI8 lhs: (self placeIn: receiver))]
+	 slow: [self at: to put: (function send: #_slotAt: to: (self at: receiver) with: (Array with: (self object: name)))]
 ]
 
 FlatTranslator x_setSlot
 [
-    | to receiver name |
+    | to receiver name from |
     to := self next.
-    receiver := self nextValue.
-    name := self object: self nextLiteral.
-    self at: to put: (function send: #_slotAt:put: to: receiver with: (Array with: name with: self nextValue))
+    receiver := self next.
+    name := self nextLiteral.
+    from := self next.
+    self slot: receiver name: name
+	 fast: [self add: (ASGNI8 lhs: (self at: from) rhs: (self placeIn: receiver)) dropped;
+		     at: to put: (self at: from)]
+	 slow: [self at: to put: (function send: #_slotAt:put: to: (self at: receiver) with: (Array with: (self object: name) with: (self at: from)))]
+]
+
+FlatTranslator callEntryFor: receiver with: arguments
+[
+    ^function call: (function load: entry value offset: self methodOffset)
+	      with: (OrderedCollection new
+			add: (function load: entry value offset: self closureOffset);
+			add: (self at: receiver);
+			addAll: (arguments collect: [:location | self at: location]);
+			yourself)
+]
+
+FlatTranslator fill: site selector: selector vtable: vtable count: count
+[
+    self add: (self call: 'bn_fill' with:
+	(Array with: (self integer: site) with: (self object: selector) with: vtable with: (self integer: count))) dropped
 ]
 
 FlatTranslator x_send
 [
-    | to selector receiver count arguments closure |
+    | to selector receiver count arguments closure site slow end |
     to := self next.
     selector := self nextLiteral.
     receiver := self next.
     count := self next.
     arguments := self collect: count with: [self next].
-    count <= 8 ifTrue:
-       [^self at: to put: (function send: selector to: (self at: receiver) with: (arguments collect: [:l | self at: l]))].
-    closure := function call: (function kernel: function bindOffset) with: (Array with: (self object: selector) with: (self at: receiver)).
-    self at: to put: (self apply: closure to: receiver with: arguments)
+    count > 8 ifTrue:
+       [closure := function call: (function kernel: function bindOffset) with: (Array with: (self object: selector) with: (self at: receiver)).
+	^self at: to put: (self apply: closure to: receiver with: arguments)].
+    slow := JoltLabel new.
+    end := JoltLabel new.
+    site := self newSite: 'bn_noEntry'.
+    self site: site;
+	 ifNot: receiver hasEntryGoto: slow;
+	 at: to put: (self callEntryFor: receiver with: arguments);
+	 add: (BRA to: end);
+	 add: slow;
+	 fill: site selector: selector vtable: (self vtableOf: receiver) count: count;
+	 at: to put: (function send: selector to: (self at: receiver) with: (arguments collect: [:l | self at: l]));
+	 add: end
 ]
+
+"The search starts at a vtable that does not depend on the receiver."
 
 FlatTranslator x_sendIn
 [
-    | to selector vtable receiver count arguments closure |
+    | to selector type isSuper receiver count arguments closure site slow end vtable |
     to := self next.
-    selector := self object: self nextLiteral.
-    vtable := self object: self nextLiteral.
-    self next = 1 ifTrue: [vtable := function load: vtable offset: self delegateOffset].
+    selector := self nextLiteral.
+    type := self nextLiteral.
+    isSuper := self next = 1.
     receiver := self next.
     count := self next.
     arguments := self collect: count with: [self next].
-    closure := function call: (function kernel: function bindInOffset) with: (Array with: selector with: vtable with: (self at: receiver)).
-    self at: to put: (count > 8
-	ifTrue:  [self apply: closure to: receiver with: arguments]
-	ifFalse: [self call: 'bn_call', count printString with:
-			(OrderedCollection new add: closure; add: (self at: receiver); addAll: (arguments collect: [:l | self at: l]); yourself)])
+    vtable := [isSuper ifTrue: [function load: (self object: type) offset: self delegateOffset] ifFalse: [self object: type]].
+    closure := [function call: (function kernel: function bindInOffset) with: (Array with: (self object: selector) with: vtable value with: (self at: receiver))].
+    count > 8 ifTrue: [^self at: to put: (self apply: closure value to: receiver with: arguments)].
+    slow := JoltLabel new.
+    end := JoltLabel new.
+    site := self newSite: 'bn_noEntry'.
+    self site: site;
+	 ifNotEntryOf: vtable value goto: slow;
+	 at: to put: (self callEntryFor: receiver with: arguments);
+	 add: (BRA to: end);
+	 add: slow;
+	 fill: site selector: selector vtable: vtable value count: count;
+	 at: to put: (self call: 'bn_call', count printString with:
+	    (OrderedCollection new add: closure value; add: (self at: receiver); addAll: (arguments collect: [:l | self at: l]); yourself));
+	 add: end
 ]
 
 FlatTranslator apply: closure to: receiver with: arguments
@@ -322,12 +467,7 @@ FlatTranslator if: location is: anObject goto: label
     self add: (BRNZ if: (EQI4 lhs: (self at: location) rhs: (self object: anObject)) to: label)
 ]
 
-"A C function that answers an int gives 32 bits."
-
-FlatTranslator isError: location
-[
-    ^ANDI4 lhs: (self call: 'bn_isError' with: (Array with: (self at: location))) rhs: (self integer: 4294967295)
-]
+FlatTranslator isError: location	[ ^self truth: (self call: 'bn_isError' with: (Array with: (self at: location))) ]
 
 FlatTranslator x_jump	[ self add: (BRA to: self nextLabel) ]
 
@@ -338,7 +478,17 @@ FlatTranslator x_skip
     self add: (BRZ if: (self isError: location) to: self nextLabel)
 ]
 
-FlatTranslator x_check	[ self add: (self call: 'bn_check' with: #()) dropped ]
+"The limit is an address, or a word with all bits set.  The shift makes both positive."
+
+FlatTranslator x_check
+[
+    | limit fast |
+    fast := JoltLabel new.
+    limit := function load: (function load: active address offset: self contextOffset) offset: self limitOffset.
+    self add: (BRNZ if: (GEI4 lhs: active address rhs: (SHRU4 lhs: limit rhs: (self integer: 1))) to: fast);
+	 add: (self call: 'bn_check' with: #()) dropped;
+	 add: fast
+]
 FlatTranslator x_return	[ self returnValue: self nextValue ]
 
 FlatTranslator x_returnHome
@@ -349,13 +499,13 @@ FlatTranslator x_returnHome
 	with: self nextValue))
 ]
 
-"The block gets its FlatCode as its data, which keeps the machine code in memory."
+"The block gets its _flat as its data, which keeps the machine code in memory."
 
 FlatTranslator x_block
 [
     | to block flags place serial |
     to := self next.
-    block := self nextLiteral.
+    block := self nextLiteral.		"a _flat"
     flags := self next.
     place := self integer: 0.
     serial := self integer: 0.
@@ -366,8 +516,8 @@ FlatTranslator x_block
 	    serial := function load: (self at: 0) offset: self blockSerialOffset].
     self at: to put: (self call: 'bn_block' with:
        (OrderedCollection new
-	    add: (self integer: block machineCode address);
-	    add: (self integer: block arity);
+	    add: (function load: (self object: block) offset: 0);
+	    add: (self integer: (self arityOf: block));
 	    add: ((flags bitAnd: BlockOuter) = 0 ifTrue: [self object: nil] ifFalse: [self at: 0]);
 	    add: ((flags bitAnd: BlockState) = 0 ifTrue: [self object: nil] ifFalse: [self at: code stateLocation]);
 	    add: place;
@@ -375,6 +525,8 @@ FlatTranslator x_block
 	    yourself)).
     self storeWord: (self object: block) at: (self at: to) offset: self dataOffset
 ]
+
+FlatTranslator arityOf: aFlat	{ return bn_integer(((struct bn_flat *)v_aFlat)->arity); }
 
 FlatTranslator x_line
 [
@@ -386,9 +538,9 @@ FlatTranslator x_openHome
     | first |
     first := JoltLabel new.
     self run: 'bn_openHome' with: home address;
-	 add: (BRZ if: (ANDI4
-			    lhs: (function call: (self integer: self setjmpAddress) with: (Array with: (ADDI4 lhs: home address rhs: (self integer: self jumpOffset))))
-			    rhs: (self integer: 4294967295))
+	 add: (BRZ if: (self truth: (function
+			    call: (self integer: self setjmpAddress)
+			    with: (Array with: (ADDI4 lhs: home address rhs: (self integer: self jumpOffset)))))
 		    to: first);
 	 returnValue: (function load: home address offset: self resultOffset);
 	 add: first
@@ -432,7 +584,10 @@ FlatTranslator at: to putElementOf: vector index: aBlock
 
 "---- Jolt code in a method ----"
 
-FlatTranslator x_jolt	[ self nextLiteral translateIn: self ]
+"The literal is a closure for the interpreter.  Its data is the LiveJolt."
+
+FlatTranslator x_jolt			[ (self dataOf: self nextLiteral) translateIn: self ]
+FlatTranslator dataOf: aClosure		{ return ((struct bn_closure *)v_aClosure)->data; }
 
 FlatTranslator function		[ ^function ]
 FlatTranslator error: message at: aPosition	[ ^compiler error: message at: aPosition ]
@@ -450,7 +605,7 @@ FlatTranslator addressOfState: distance offset: offset
 
 "The forms between { and }, with the places of the variables."
 
-LiveJolt : Object ( forms places position )
+LiveJolt : Object ( forms places position machineCode )
 
 LiveJolt forms: anArray places: aDictionary position: aPosition
 [
@@ -468,6 +623,48 @@ LiveJolt translateIn: aTranslator
     [(LiveJoltCompiler for: aTranslator scope: scope) translateForms: forms]
 	onError: [:error | ^aTranslator error: error message asString at: position]
 ]
+
+"The interpreter calls the same Jolt code as a function.  The arguments are the closure that runs and
+ the address of the locations.  The answer is 0, or the object of a (return)."
+
+LiveJolt closureFor: aCode compiler: aCompiler
+[
+    | code |
+    code := (JoltFragment for: aCode compiler: aCompiler) translate: self.
+    ^self closure: code address data: self keeping: code
+]
+
+LiveJolt closure: address data: anObject keeping: aJoltCode
+[
+    machineCode := aJoltCode.
+    { oop closure= bn_closure0(0, v_anObject);
+      ((struct bn_closure *)closure)->method= (bn_code)(intptr_t)bn_integerValue(v_address);
+      return closure; }
+]
+
+
+JoltFragment : FlatTranslator ( locations )
+
+JoltFragment for: aCode compiler: aCompiler
+[
+    self := self new.
+    code := aCode.
+    compiler := aCompiler.
+    function := JoltFunction new.
+]
+
+JoltFragment translate: aLiveJolt
+[
+    function parameter.
+    locations := function parameter.
+    aLiveJolt translateIn: self.
+    self add: (RETI4 lhs: (self integer: 0)).
+    ^function install
+]
+
+JoltFragment addressAt: location	[ ^ADDI4 lhs: locations value rhs: (self integer: location * 8) ]
+JoltFragment returnSequence: insn	[ ^RETI4 lhs: insn ]
+
 
 LiveJoltVariable : Object ( place translator )
 

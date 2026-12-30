@@ -6,6 +6,7 @@ A live, prototype-based language on a small object kernel.
     make -j4 test               all tests
     make run FILE=program.st    compile and run one program
     make live                   the prompt
+    make bench                  times of some small programs
 
 You need a C compiler, GNU make and Python 3 (tested with 3.14).
 
@@ -33,6 +34,6 @@ At the prompt, a declaration changes the running system, and other text is evalu
     > (p + p) y
     8
 
-An input ends at the end of a line outside of all brackets. `build/kernel/birnam live FILE.st` compiles and runs source files without C.
+An input ends at the end of a line outside of all brackets. `build/kernel/birnam live FILE.st` compiles and runs source files without C. With `-n`, the interpreter in the kernel runs all methods, and there is no machine code.
 
 `BIRNAM_TRACE=1` prints each failure with its calls.

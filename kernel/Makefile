@@ -12,7 +12,7 @@ CFLAGS	= -std=gnu11 -O2 -g -Wall -Wextra -pedantic -Werror -Wno-unused-parameter
 GCFLAGS	= -O2 -w -I$(GC)/include -DALL_INTERIOR_POINTERS -DGC_BUILTIN_ATOMIC -DNO_EXECUTE_PERMISSION -DGC_THREADS
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 LIBS	= $(if $(filter Darwin,$(OS)),,-rdynamic -ldl -lpthread)
-OBJECTS	= bn.o object.o values.o code.o $(if $(SAN),,collector.o gc.o)
+OBJECTS	= bn.o object.o values.o flat.o code.o $(if $(SAN),,collector.o gc.o)
 
 all : $(BUILD)/birnam
 

@@ -1,8 +1,10 @@
 { import: st80 }
 { import: LiveCompiler }
 
-"birnam live [-I DIRECTORY]... [-i] [FILE.st]...: compile the files into the running system, and
- run them.  Without a file, or with -i, read declarations and statements from the terminal."
+"birnam live [-I DIRECTORY]... [-i] [-n] [-l N] [FILE.st]...: compile the files into the running system, and
+ run them.  Without a file, or with -i, read declarations and statements from the terminal.  With -n,
+ do not make machine code: the kernel's interpreter runs all methods.  With -l N, which is for tests, the
+ interpreter continues each method before its operation N."
 
 { include <stdio.h> }
 { include <stdlib.h> }
@@ -191,6 +193,8 @@ LiveCommand run: arguments
     GetOpt new
 	at: $I put: [:option :path | paths add: path];
 	at: $i put: [:option | interactive := true];
+	at: $n put: [:option | LiveMachineCode := false];
+	at: $l put: [:option :number | (FlatLeave := number asInteger) isNil ifTrue: [self usage]];
 	at: $? put: [:option | self usage];
 	default: [:file | files add: file];
 	parse: arguments.
@@ -207,7 +211,7 @@ LiveCommand run: arguments
 
 LiveCommand usage
 [
-    'usage: birnam live [-I DIRECTORY]... [-i] [FILE.st]...' putError.
+    'usage: birnam live [-I DIRECTORY]... [-i] [-n] [-l N] [FILE.st]...' putError.
     Smalltalk quit: 2
 ]
 

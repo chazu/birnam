@@ -72,7 +72,9 @@ These are the agreed design decisions for the new birnam. If an older document i
 - `birnam live` uses the parser and the nodes of `idc`. Another generator (`FlatGenerator`) gets the same messages as the C generator, and writes the flat form of each function: a list of integers.
 - `FlatTranslator` makes Jolt instruction trees from the flat form, and Jolt makes machine code for arm64 or x86_64. The processor is chosen when the program runs.
 - Each function keeps all its values in one block of its stack frame. So the state is complete between two operations, and an interpreter can continue there.
-- The data of each closure is its `FlatCode`, which keeps the machine code and the literals in memory.
+- The kernel has the interpreter for the flat form (`kernel/flat.c`). It uses the same frame, home and locations as machine code. So machine code can call `bn_run()` with a position at any operation, and answer its result.
+- `birnam live -n` makes no machine code: the interpreter runs all methods. `birnam live -l N` leaves the machine code of each method at its operation N. The tests use both.
+- The data of each closure is a `_flat` object of the kernel. It keeps the `FlatCode`, the machine code and the literals in memory. When nothing refers to it, the collector frees the machine code. A method that runs refers to its closure, so its code stays.
 - An `{ import: X }` in live source loads `X.so`. If there is no library with this name, it compiles `X.st`.
 - A new definition of a prototype changes the existing one if the base is the same and no slot is missing. Then all clones get the new slots. Otherwise there is a new prototype, and the compiler writes a message.
 - At the prompt, an assignment to an unknown name makes a global name. In a file, it is an error.
@@ -85,9 +87,18 @@ These are the agreed design decisions for the new birnam. If an older document i
 - The value of a `{ ... }` statement is ignored, also if it is an `_error`. `(return x)` leaves the method.
 - The assemblers are birnam code (`JoltARM64`, `JoltX86_64`). Only the memory for the code is in the kernel (`kernel/code.c`).
 
+## Speed
+
+- Each place in the code that sends a message has a site: a word that points to an entry of the method cache. An entry has the vtable, the closure and the address of the method. If the vtable of the receiver is that of the entry, the code calls the method directly.
+- When a method changes, the kernel writes 0 into the vtable of each entry for its selector. Then no site can use the entry, so no list of the sites is necessary.
+- A slot access has a site for the offset of the slot. It is valid while the family uses the standard methods for `_slotAt:` and `_slotAt:put:`. A family can replace these methods at any time, and the sites then send the messages.
+- If a program replaces `bn.bind` or one of the sends, it must call `bn_flush(0)`. After that the sites remember nothing, and each send goes to the new function.
+- A site calls the method without the check for a full stack. So each compiled function makes the check at its start (`bn_begin()`).
+- Homes use `_setjmp()`, because `setjmp()` makes system calls on macOS.
+
 ## Optimization
 
-- Each optimization records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.
+- An optimization that is more than a site, for example an inlined method, records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.
 - If the assumption is false, the code gives its values and its position to an interpreter, which continues in the middle of the method.
 - The same method works for C code and for Jolt machine code.
 

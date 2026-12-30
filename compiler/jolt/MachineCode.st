@@ -78,6 +78,4 @@ MachineCode install: aByteArray size: count
   return bn_integer((int64_t)(intptr_t)code);
 }
 
-MachineCode free: address		{ bn_codeFree((void *)(intptr_t)bn_integerValue(v_address)); }
-
 MachineCode contents			[ ^(ByteArray new: size) replaceFrom: 1 to: size with: buffer startingAt: 1 ]

@@ -57,6 +57,19 @@ String at: anInteger
     ^self errorNoSuchElement
 ]
 
+String asInteger	"decimal, or nil if I am not a number"
+[
+    | n negative |
+    negative := self size > 1 and: [self first = $-].
+    n := 0.
+    self isEmpty ifTrue: [^nil].
+    self doWithIndex: [:c :i |
+	(i = 1 and: [negative]) ifFalse:
+	   [c isDigit ifFalse: [^nil].
+	    n := n * 10 + c digitValue]].
+    ^negative ifTrue: [n negated] ifFalse: [n]
+]
+
 String at: anInteger put: aCharacter
 [
     aCharacter isCharacter ifFalse: [^self errorImproperStore].

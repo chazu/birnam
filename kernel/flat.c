@@ -1,0 +1,281 @@
+/* flat.c -- the flat form of a function, and an interpreter for it
+ *
+ * The compiler in compiler/live writes the flat form, and makes machine code
+ * from it.  The interpreter can start at any position, with the locations of a
+ * call that machine code began.  It can also run a function from its start, so
+ * a system without a machine code generator can use it.
+ */
+
+#include "bn.h"
+
+#include <string.h>
+
+/* The operands: l is a location, k the index of a literal (from 1), p the
+ * position of an instruction (from 1), n an integer, and v a number of
+ * locations with these locations after it. */
+
+enum operation
+{
+  op_move= 1, op_literal, op_global, op_setGlobal, op_state, op_setState, op_slot, op_setSlot, op_send, op_sendIn, op_same,
+  op_different, op_branch, op_jump, op_skip, op_check, op_return, op_returnHome, op_block, op_line, op_makeState, op_openHome,
+  op_argument, op_nextArgument, op_jolt
+};
+
+const char *bn_operations[]=
+{
+  "move",	  "ll",		/* to from */
+  "literal",	  "lk",
+  "global",	  "lk",		/* to assoc */
+  "setGlobal",	  "kl",
+  "state",	  "lnn",	/* to distance offset */
+  "setState",	  "nnl",
+  "slot",	  "llk",	/* to object name */
+  "setSlot",	  "llkl",	/* to object name from */
+  "send",	  "lklv",	/* to selector receiver arguments */
+  "sendIn",	  "lkknlv",	/* to selector vtable isSuper receiver arguments */
+  "same",	  "lll",
+  "different",	  "lll",
+  "branch",	  "lnpp",	/* value condition label error */
+  "jump",	  "p",
+  "skip",	  "lp",		/* to the position if the value is not an _error */
+  "check",	  "",
+  "return",	  "l",
+  "returnHome",	  "l",
+  "block",	  "lkn",	/* to code flags */
+  "line",	  "n",
+  "makeState",	  "ln",
+  "openHome",	  "",
+  "argument",	  "lln",	/* to vector index */
+  "nextArgument", "lll",	/* to vector next */
+  "jolt",	  "k",
+  0
+};
+
+static oop flatVtable;
+
+static struct bn_vector *asVector(oop object)	{ return (struct bn_vector *)object; }
+static struct bn_block *asBlock(oop object)	{ return (struct bn_block *)object; }
+static struct bn_flat *asFlat(oop object)	{ return (struct bn_flat *)object; }
+
+static oop state(struct bn_flat *flat, oop *l, uint32_t distance)
+{
+  oop block= l[0];
+  if (!distance) return l[flat->state];
+  while (--distance) block= asBlock(block)->outer;
+  return asBlock(block)->state;
+}
+
+static oop send(oop closure, oop selector, oop receiver, uint32_t count, const uint32_t *w, oop *l)	/* closure is 0 for a normal send */
+{
+  oop a[8];
+  if (count > 8)
+    {
+      oop arguments= bn_vector(count, 0);
+      for (uint32_t i= 0;  i < count;  ++i) asVector(arguments)->elements[i]= l[w[i]];
+      return bn_apply(closure ? closure : bn.bind(selector, receiver), receiver, arguments);
+    }
+  for (uint32_t i= 0;  i < count;  ++i) a[i]= l[w[i]];
+  if (closure)
+    switch (count)
+      {
+      case 0: return bn_call0(closure, receiver);
+      case 1: return bn_call1(closure, receiver, a[0]);
+      case 2: return bn_call2(closure, receiver, a[0], a[1]);
+      case 3: return bn_call3(closure, receiver, a[0], a[1], a[2]);
+      case 4: return bn_call4(closure, receiver, a[0], a[1], a[2], a[3]);
+      case 5: return bn_call5(closure, receiver, a[0], a[1], a[2], a[3], a[4]);
+      case 6: return bn_call6(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5]);
+      case 7: return bn_call7(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+      default: return bn_call8(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+      }
+  switch (count)
+    {
+    case 0: return bn.send0(selector, receiver);
+    case 1: return bn.send1(selector, receiver, a[0]);
+    case 2: return bn.send2(selector, receiver, a[0], a[1]);
+    case 3: return bn.send3(selector, receiver, a[0], a[1], a[2]);
+    case 4: return bn.send4(selector, receiver, a[0], a[1], a[2], a[3]);
+    case 5: return bn.send5(selector, receiver, a[0], a[1], a[2], a[3], a[4]);
+    case 6: return bn.send6(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5]);
+    case 7: return bn.send7(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+    default: return bn.send8(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    }
+}
+
+oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_t position)
+{
+  struct bn_flat *flat= asFlat(code);
+  const uint32_t *words= flat->words, *w= words + position - 1;
+  const uint32_t *end= words + flat->size;
+  oop *k= asVector(flat->literals)->elements - 1;
+  static oop s_slotAt_= 0, s_slotAt_put_= 0;
+  if (!s_slotAt_)
+    {
+      s_slotAt_put_= bn_intern("_slotAt:put:");
+      s_slotAt_= bn_intern("_slotAt:");
+    }
+  while (w < end)
+    {
+      enum operation operation= (enum operation)*w++;
+      switch (operation)
+	{
+	case op_move:		l[w[0]]= l[w[1]];						w += 2;  break;
+	case op_literal:	l[w[0]]= k[w[1]];						w += 2;  break;
+	case op_global:		l[w[0]]= ((struct bn_assoc *)k[w[1]])->value;			w += 2;  break;
+	case op_setGlobal:	((struct bn_assoc *)k[w[0]])->value= l[w[1]];			w += 2;  break;
+	case op_state:		l[w[0]]= asVector(state(flat, l, w[1]))->elements[w[2]];	w += 3;  break;
+	case op_setState:	asVector(state(flat, l, w[0]))->elements[w[1]]= l[w[2]];	w += 3;  break;
+	case op_slot:		l[w[0]]= bn.send1(s_slotAt_, l[w[1]], k[w[2]]);			w += 3;  break;
+	case op_setSlot:	l[w[0]]= bn.send2(s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);	w += 4;  break;
+	case op_send:
+	  l[w[0]]= send(0, k[w[1]], l[w[2]], w[3], w + 4, l);
+	  w += 4 + w[3];
+	  break;
+	case op_sendIn:
+	  {
+	    oop vtable= k[w[2]];
+	    if (w[3]) vtable= ((struct bn_vtable *)vtable)->delegate;
+	    l[w[0]]= send(bn.bindIn(k[w[1]], vtable, l[w[4]]), 0, l[w[4]], w[5], w + 6, l);
+	    w += 6 + w[5];
+	    break;
+	  }
+	case op_same:		l[w[0]]= bn_boolean(l[w[1]] == l[w[2]]);			w += 3;  break;
+	case op_different:	l[w[0]]= bn_boolean(l[w[1]] != l[w[2]]);			w += 3;  break;
+	case op_branch:
+	  {
+	    int test= bn_test(l[w[0]]);
+	    if (test < 0)		  w= words + w[3] - 1;
+	    else if (test == (int)w[1])	  w= words + w[2] - 1;
+	    else			  w += 4;
+	    break;
+	  }
+	case op_jump:		w= words + w[0] - 1;						break;
+	case op_skip:		w= bn_isError(l[w[0]]) ? w + 2 : words + w[1] - 1;		break;
+	case op_check:		bn_check();							break;
+	case op_return:		return l[w[0]];
+	case op_returnHome:	return bn_return(asBlock(l[0])->home, asBlock(l[0])->serial, l[w[0]]);
+	case op_block:
+	  {
+	    oop inner= k[w[1]], outer= bn_nil, vector= bn_nil;
+	    struct bn_home *target= 0;
+	    uintptr_t serial= 0;
+	    if (w[2] & bn_blockOuter) outer= l[0];
+	    if (w[2] & bn_blockState) vector= l[flat->state];
+	    if (w[2] & bn_blockHome)  { target= home;		     serial= home->serial; }
+	    if (w[2] & bn_blockHomes) { target= asBlock(l[0])->home; serial= asBlock(l[0])->serial; }
+	    l[w[0]]= bn_block(asFlat(inner)->code, asFlat(inner)->arity, outer, vector, target, serial);
+	    asBlock(l[w[0]])->closure.data= inner;
+	    w += 3;
+	    break;
+	  }
+	case op_line:		frame->line= (int)w[0];						w += 1;  break;
+	case op_makeState:	l[w[0]]= bn_vector(w[1], 0);					w += 2;  break;
+	case op_openHome:	break;		/* the function that began the call did it */
+	case op_argument:
+	  l[w[0]]= w[2] < asVector(l[w[1]])->size ? asVector(l[w[1]])->elements[w[2]] : bn_nil;
+	  w += 3;
+	  break;
+	case op_nextArgument:
+	  {
+	    uintptr_t index= (uintptr_t)l[w[2]];	/* a number, not an object */
+	    l[w[0]]= index < asVector(l[w[1]])->size ? asVector(l[w[1]])->elements[index] : bn_nil;
+	    l[w[2]]= (oop)(index + 1);
+	    w += 3;
+	    break;
+	  }
+	case op_jolt:
+	  {
+	    /* Jolt code gets the closure and the locations.  It answers 0, or the value for a return. */
+	    oop closure= k[w[0]], answer= ((oop (*)(oop, oop *))((struct bn_closure *)closure)->method)(l[0], l);
+	    if (answer) return answer;
+	    w += 1;
+	    break;
+	  }
+	}
+    }
+  return bn_fail("badCode", "the end of the flat code", bn_nil, code);
+}
+
+/* ---- calls that begin in the interpreter ---- */
+
+static __attribute__((noinline)) oop runWithHome(oop code, oop *l, struct bn_frame *frame)
+{
+  struct bn_home home;
+  oop answer= 0;
+  bn_openHome(&home);
+  if (_setjmp(home.jump)) return home.result;
+  answer= bn_run(code, l, frame, &home, 1);
+  bn_closeHome(&home);
+  return answer;
+}
+
+static oop interpret(oop closure, oop self, int count, const oop *arguments)
+{
+  oop code= ((struct bn_closure *)closure)->data, answer= 0;
+  struct bn_flat *flat= asFlat(code);
+  struct bn_frame frame;
+  oop l[flat->locations];
+  l[0]= closure;
+  l[1]= self;
+  for (int i= 0;  i < count;  ++i) l[i + 2]= arguments[i];
+  for (int i= count + 2;  i < flat->locations;  ++i) l[i]= bn_nil;
+  if (flat->next) l[flat->next]= (oop)(uintptr_t)flat->parameters;
+  if (!bn_begin(&frame, &flat->info))
+    answer= bn_fullStack();
+  else
+    answer= flat->home ? runWithHome(code, l, &frame) : bn_run(code, l, &frame, 0, 1);
+  bn_leave(&frame);
+  return answer;
+}
+
+static oop run0(oop closure, oop self)						{ return interpret(closure, self, 0, 0); }
+static oop run1(oop closure, oop self, oop a)					{ return interpret(closure, self, 1, (oop[]){ a }); }
+static oop run2(oop closure, oop self, oop a, oop b)				{ return interpret(closure, self, 2, (oop[]){ a, b }); }
+static oop run3(oop closure, oop self, oop a, oop b, oop c)			{ return interpret(closure, self, 3, (oop[]){ a, b, c }); }
+static oop run4(oop closure, oop self, oop a, oop b, oop c, oop d)		{ return interpret(closure, self, 4, (oop[]){ a, b, c, d }); }
+static oop run5(oop closure, oop self, oop a, oop b, oop c, oop d, oop e)	{ return interpret(closure, self, 5, (oop[]){ a, b, c, d, e }); }
+
+static oop run6(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f)
+{
+  return interpret(closure, self, 6, (oop[]){ a, b, c, d, e, f });
+}
+
+static oop run7(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g)
+{
+  return interpret(closure, self, 7, (oop[]){ a, b, c, d, e, f, g });
+}
+
+static oop run8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h)
+{
+  return interpret(closure, self, 8, (oop[]){ a, b, c, d, e, f, g, h });
+}
+
+/* ---- making flat code ---- */
+
+oop bn_flat(const struct bn_flat *flat)
+{
+  static const bn_code run[]=
+    {
+      (bn_code)run0, (bn_code)run1, (bn_code)run2, (bn_code)run3, (bn_code)run4, (bn_code)run5, (bn_code)run6, (bn_code)run7,
+      (bn_code)run8
+    };
+  oop code= 0;
+  if (flat->arity > 8) return bn_fail("wrongArgumentCount", "a function has at most 8 parameters", bn_nil, bn_nil);
+  if (!flatVtable)
+    {
+      flatVtable= bn_vtable(bn_import("_flat"));
+      if (!flatVtable) return bn_nil;
+    }
+  code= bn_alloc(flatVtable, sizeof(*flat));
+  *asFlat(code)= *flat;
+  if (!asFlat(code)->code) asFlat(code)->code= flat->arity < 0 ? (bn_code)run1 : run[flat->arity];
+  return code;
+}
+
+oop bn_flatClosure(oop code)
+{
+  oop closure= bn_closure0(0, code);
+  ((struct bn_closure *)closure)->method= asFlat(code)->code;
+  ((struct bn_closure *)closure)->arity= asFlat(code)->arity;
+  return closure;
+}

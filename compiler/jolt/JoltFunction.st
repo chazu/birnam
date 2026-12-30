@@ -38,18 +38,21 @@ JoltCode withCode: aMachineCode roots: aCollection
     size := aMachineCode size.
     roots := aCollection asArray.
     address := aMachineCode install.
+    self whenFree: address.
 ]
+
+"The memory for the code is free again when nothing refers to me."
+
+{ static void release(void *code)	{ bn_codeFree(code); } }
+
+JoltCode whenFree: place
+{
+  if (bn.whenFree) bn.whenFree(v_self, release, (void *)(intptr_t)bn_integerValue(v_place));
+}
 
 JoltCode address	[ ^address ]
 JoltCode size		[ ^size ]
 JoltCode roots		[ ^roots ]
-
-JoltCode free		"only if nothing can call it"
-[
-    address isNil ifTrue: [^self].
-    MachineCode free: address.
-    address := nil.
-]
 
 "Call the code with raw words.  The answer is an Integer."
 

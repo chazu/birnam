@@ -78,11 +78,13 @@ class SlotVariable:
         self.receiver.make_free()
 
     def load(self, gen, level, location):
-        gen.line(f"  _{location}= {gen.send_code('_slotAt:', self.receiver.value(gen, level), gen.selector(self.name))};")
+        arguments = [gen.selector("_slotAt:"), self.receiver.value(gen, level), gen.selector(self.name)]
+        gen.site("place", location, "bn_slot", arguments)
 
     def store(self, gen, level, location):
         receiver = self.receiver.value(gen, level)
-        gen.line(f"  _{location}= {gen.send_code('_slotAt:put:', receiver, gen.selector(self.name), f'_{location}')};")
+        arguments = [gen.selector("_slotAt:put:"), receiver, gen.selector(self.name), f"_{location}"]
+        gen.site("place", location, "bn_setSlot", arguments)
 
 
 # ---- scopes ----
