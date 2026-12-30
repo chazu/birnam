@@ -190,6 +190,7 @@ static oop flat__writeOn_(oop closure, oop self, oop image)
   PAIR(&flat->locations);		/* and state */
   PAIR(&flat->next);			/* and home */
   INTEGER(0);				/* heat */
+  INTEGER(0);				/* sites */
   TRY(writeText(image, flat->info.name));
   TRY(writeText(image, flat->info.type));
   TRY(writeText(image, flat->info.file));
@@ -359,10 +360,10 @@ oop bn_loadImage(const struct bn_image *image)
 
 static const struct bn_function names[]=
 {
-#define NAME(FUNCTION)	{ "image." #FUNCTION, (bn_code)FUNCTION }
+#define NAME(FUNCTION)	{ "image." #FUNCTION, (bn_code)FUNCTION, 0, 0 }
   NAME(object__forImage), NAME(object__writeOn_), NAME(number__writeOn_), NAME(bytes__writeOn_), NAME(vector__writeOn_), NAME(assoc__writeOn_),
   NAME(assoc__updateFrom_), NAME(object__writeCodeOf_on_), NAME(closure__writeOn_), NAME(block__writeOn_), NAME(error__writeOn_),
-  NAME(vtable__writeOn_), NAME(vtable__updateFrom_), NAME(flat__writeOn_), NAME(memory__writeOn_), { 0, 0 }
+  NAME(vtable__writeOn_), NAME(vtable__updateFrom_), NAME(flat__writeOn_), NAME(memory__writeOn_), { 0 }
 };
 
 void bn_initImages(void)

@@ -94,8 +94,8 @@ static oop error__file(oop closure, oop self)
 
 static const struct bn_function names[]=
 {
-#define NAME(FUNCTION)	{ "values." #FUNCTION, (bn_code)FUNCTION }
-  NAME(value0), NAME(value1), NAME(value2), NAME(value3), NAME(value4), NAME(valueAll), NAME(error__line), NAME(error__file), { 0, 0 }
+#define NAME(FUNCTION)	{ "values." #FUNCTION, (bn_code)FUNCTION, 0, 0 }
+  NAME(value0), NAME(value1), NAME(value2), NAME(value3), NAME(value4), NAME(valueAll), NAME(error__line), NAME(error__file), { 0 }
 };
 
 static oop family(oop parent)			{ return bn_delegated(bn_vtable(parent)); }

@@ -153,9 +153,14 @@ void bn_withdraw(const char *name);			/* the next bn_require() loads it again */
 
 /* Each library has a table with the names of its C functions, so that an image
  * can refer to them.  The name of a method is "Family selector", and a block in
- * it has a number after that. */
+ * it has a number after that.  A method has its source text, so that the live
+ * system can show it and compile it again. */
 
-struct bn_function { const char *name;  bn_code code; };
+struct bn_methodinfo { const char *name, *type, *file;  int line; };
+
+struct bn_function { const char *name;  bn_code code;  struct bn_methodinfo *info;  const char *source; };	/* info and source can be 0 */
+
+const struct bn_function *bn_functionFor(bn_code code);		/* or 0 */
 
 void	    bn_nameFunctions(const char *module, const struct bn_function *functions);	/* the last one has the name 0 */
 const char *bn_functionName(bn_code code, const char **module);				/* or 0 */
@@ -199,8 +204,6 @@ void bn_fill(struct bn_entry **site, oop selector, oop vtable, int count);	/* if
 void bn_fillPlace(struct bn_place **site, oop object, oop name);
 
 /* ---- the state of one computation ---- */
-
-struct bn_methodinfo { const char *name, *type, *file;  int line; };
 
 struct bn_frame	  { struct bn_frame *caller;  struct bn_methodinfo *info;  struct bn_context *context;  int line; };
 struct bn_handler { struct bn_handler *outer;  oop handler; };
@@ -412,8 +415,11 @@ struct bn_flat
   int next;					/* the location of the index of the next argument, or 0 */
   int home;					/* true if a block returns to this function */
   uint32_t heat;				/* the count */
+  struct bn_site *sites;			/* what the sends found, or 0: one for each word.  Only those of sends and slots have a use */
   struct bn_methodinfo info;
 };
+
+struct bn_site { struct bn_entry *entry;  uint32_t changes; };	/* changes: how often the family of the receiver was another one */
 
 enum { bn_blockOuter= 1, bn_blockState= 2, bn_blockHome= 4, bn_blockHomes= 8 };
 

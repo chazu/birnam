@@ -707,6 +707,11 @@ static oop send8(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, 
 
 static struct functions { const char *module;  const struct bn_function *all;  struct functions *next; } *functions= 0;
 
+/* the same, sorted by the address of the code */
+
+static struct known { const struct bn_function *function;  const char *module; } *known= 0;
+static size_t knownCount= 0;
+
 void bn_nameFunctions(const char *module, const struct bn_function *all)
 {
   struct functions *table= malloc(sizeof(*table)), **link= &functions;
@@ -714,18 +719,53 @@ void bn_nameFunctions(const char *module, const struct bn_function *all)
   while (*link) link= &(*link)->next;
   *table= (struct functions){ strdup(module), all, 0 };
   *link= table;
+  free(known);
+  known= 0;
+  knownCount= 0;
+}
+
+static int compareKnown(const void *a, const void *b)
+{
+  uintptr_t x= (uintptr_t)((const struct known *)a)->function->code, y= (uintptr_t)((const struct known *)b)->function->code;
+  return x < y ? -1 : x > y;
+}
+
+static const struct known *findFunction(bn_code code)
+{
+  size_t low= 0, high= 0;
+  if (!known)
+    {
+      for (struct functions *table= functions;  table;  table= table->next)
+	for (const struct bn_function *each= table->all;  each->name;  ++each) ++knownCount;
+      known= malloc((knownCount + 1) * sizeof(*known));
+      if (!known) stop("out of memory", "");
+      knownCount= 0;
+      for (struct functions *table= functions;  table;  table= table->next)
+	for (const struct bn_function *each= table->all;  each->name;  ++each) known[knownCount++]= (struct known){ each, table->module };
+      qsort(known, knownCount, sizeof(*known), compareKnown);
+    }
+  high= knownCount;
+  while (low < high)
+    {
+      size_t middle= (low + high) / 2;
+      uintptr_t here= (uintptr_t)known[middle].function->code;
+      if (here == (uintptr_t)code) return known + middle;
+      if (here < (uintptr_t)code) low= middle + 1; else high= middle;
+    }
+  return 0;
+}
+
+const struct bn_function *bn_functionFor(bn_code code)
+{
+  const struct known *found= findFunction(code);
+  return found ? found->function : 0;
 }
 
 const char *bn_functionName(bn_code code, const char **module)
 {
-  for (struct functions *table= functions;  table;  table= table->next)
-    for (const struct bn_function *each= table->all;  each->name;  ++each)
-      if (each->code == code)
-	{
-	  if (module) *module= table->module;
-	  return each->name;
-	}
-  return 0;
+  const struct known *found= findFunction(code);
+  if (found && module) *module= found->module;
+  return found ? found->function->name : 0;
 }
 
 bn_code bn_functionNamed(const char *module, const char *name)
@@ -926,11 +966,11 @@ static oop vtable___removeMethod_(oop closure, oop self, oop selector)
 
 static const struct bn_function names[]=
 {
-#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION }
+#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION, 0, 0 }
   NAME(answerData), NAME(vtable__lookup_for_), NAME(object___vtable), NAME(object___delegated), NAME(object___isError),
   NAME(object__doesNotUnderstand_), NAME(error__doesNotUnderstand_), NAME(error___isError), NAME(error__kind), NAME(error__message),
   NAME(error__selector), NAME(error__receiver), NAME(vtable___delegate), NAME(vtable___delegated), NAME(vtable___own),
-  NAME(vtable___delegate_), NAME(vtable__methodAt_put_), NAME(vtable___removeMethod_), { 0, 0 }
+  NAME(vtable___delegate_), NAME(vtable__methodAt_put_), NAME(vtable___removeMethod_), { 0 }
 };
 
 #define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8

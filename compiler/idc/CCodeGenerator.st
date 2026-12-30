@@ -33,7 +33,7 @@ CCodeGenerator : Object (
     output	"WriteStream"
     lastLabel
     vtables	"the names of the types whose t_ variable has a value"
-    functions	"Associations of a name for images and the C function"
+    functions	"Associations of a name and the other parts of a struct bn_function"
     blockCount	"Dictionary from the name of a method to the number of its blocks"
 )
 
@@ -328,7 +328,7 @@ CCodeGenerator function: aMethodNode
     ^'m_', aMethodNode typeName mangled, number, '__', (encoder mangled: aMethodNode selector)
 ]
 
-"An image refers to a function by its name.  See bn.h."
+"The names, places and sources of the functions.  See bn.h."
 
 CCodeGenerator functionTable
 [
@@ -337,7 +337,7 @@ extern const struct bn_function bn_functions[];
 const struct bn_function bn_functions[]=
 {'.
     functions do: [:each | self line: '  { ', (self cString: each key), ', (bn_code)', each value, ' },'].
-    self line: '  { 0, 0 }
+    self line: '  { 0 }
 };'
 ]
 
@@ -347,7 +347,7 @@ CCodeGenerator name: aBlockNode selector: selector type: typeName
     name := typeName, ' ', selector.
     count := (blockCount at: name ifAbsent: [0]) + 1.
     blockCount at: name put: count.
-    functions add: name, ' ', count asString -> ('b_', aBlockNode tag asString)
+    functions add: name, ' ', count asString -> ('b_', aBlockNode tag asString, ', &i_', aBlockNode tag asString, ', 0')
 ]
 
 CCodeGenerator methodInfo: tag selector: selector type: typeName position: aPosition
@@ -381,7 +381,8 @@ CCodeGenerator beginBlock: aBlockNode in: aMethodNode
 CCodeGenerator beginMethod: aMethodNode
 [
     self methodInfo: aMethodNode tag selector: aMethodNode selector type: aMethodNode typeName position: aMethodNode position.
-    functions add: aMethodNode typeName, ' ', aMethodNode selector -> (self function: aMethodNode).
+    functions add: aMethodNode typeName, ' ', aMethodNode selector
+	-> ((self function: aMethodNode), ', &i_', aMethodNode tag asString, ', ', (self cString: aMethodNode source)).
     self line: 'static oop ', (self function: aMethodNode), '(oop _closure, oop v_self',
 	(aMethodNode isVariadic ifTrue: [', oop _values'] ifFalse: [self parameters: aMethodNode parameters]), ')
 {'

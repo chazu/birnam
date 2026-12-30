@@ -29,6 +29,8 @@ class Scanner:
         self.offset = 0
         self.input_line = 1
         self.line = 0
+        self.start = 0  # the offset of the last token
+        self.previous_end = 0  # the end of the token before it
         self.token = ""
         self.type = None
         self.previous_hash = False
@@ -37,6 +39,11 @@ class Scanner:
     @property
     def position(self):
         return Position(self.file, self.line)
+
+    @property
+    def here(self):
+        """The offset of c."""
+        return len(self.text) if self.c is None else self.offset - 1
 
     def error(self, message):
         near = f" near '{self.token}'" if self.token else ""
@@ -62,11 +69,13 @@ class Scanner:
 
     def scan(self):
         self.type = None
+        self.previous_end = self.here
         while self.c is not None and self.type is None:
             self.token = ""
             while is_in(self.c, SPACES):
                 self.next()
             self.line = self.input_line
+            self.start = self.here
             if self.c is not None:
                 self.scan_token()
         self.previous_hash = self.type == "#"

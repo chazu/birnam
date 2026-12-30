@@ -26,7 +26,7 @@ class Generator:
         self.output = []
         self.last_label = 0
         self.vtables = set()  # types whose t_ variable has a value
-        self.functions = []  # pairs: a name for images, and the C function
+        self.functions = []  # pairs: a name, and the other parts of a struct bn_function
         self.block_count = {}
 
     def line(self, text):
@@ -217,16 +217,16 @@ class Generator:
         return f"m_{mangle(method.type_name)}{number}__{self.encoder.selectors[method.selector]}"
 
     def function_table(self):
-        """An image refers to a function by its name.  See bn.h."""
+        """The names, places and sources of the functions.  See bn.h."""
         self.line("\nextern const struct bn_function bn_functions[];\nconst struct bn_function bn_functions[]=\n{")
         for name, function in self.functions:
             self.line(f"  {{ {self.c_string(name)}, (bn_code){function} }},")
-        self.line("  { 0, 0 }\n};")
+        self.line("  { 0 }\n};")
 
     def name_block(self, block, selector, type_name):
         name = f"{type_name} {selector}"
         self.block_count[name] = self.block_count.get(name, 0) + 1
-        self.functions.append((f"{name} {self.block_count[name]}", f"b_{block.tag}"))
+        self.functions.append((f"{name} {self.block_count[name]}", f"b_{block.tag}, &i_{block.tag}, 0"))
 
     def method_info(self, tag, selector, type_name, position):
         strings = ", ".join(map(self.c_string, (selector, type_name, position.file)))
@@ -241,7 +241,8 @@ class Generator:
 
     def begin_method(self, method):
         self.method_info(method.tag, method.selector, method.type_name, method.position)
-        self.functions.append((f"{method.type_name} {method.selector}", self.function(method)))
+        row = f"{self.function(method)}, &i_{method.tag}, {self.c_string(method.source)}"
+        self.functions.append((f"{method.type_name} {method.selector}", row))
         if method.variadic:
             arguments = ", oop _values"
         else:

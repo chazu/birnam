@@ -65,29 +65,56 @@ static oop state(struct bn_flat *flat, oop *l, uint32_t distance)
   return asBlock(block)->state;
 }
 
-static oop send(oop closure, oop selector, oop receiver, uint32_t count, const uint32_t *w, oop *l)	/* closure is 0 for a normal send */
+static oop callMethod(bn_code code, oop closure, oop r, uint32_t count, const oop *a)
 {
-  oop a[8];
+  switch (count)
+    {
+    case 0: return ((bn_method0)code)(closure, r);
+    case 1: return ((bn_method1)code)(closure, r, a[0]);
+    case 2: return ((bn_method2)code)(closure, r, a[0], a[1]);
+    case 3: return ((bn_method3)code)(closure, r, a[0], a[1], a[2]);
+    case 4: return ((bn_method4)code)(closure, r, a[0], a[1], a[2], a[3]);
+    case 5: return ((bn_method5)code)(closure, r, a[0], a[1], a[2], a[3], a[4]);
+    case 6: return ((bn_method6)code)(closure, r, a[0], a[1], a[2], a[3], a[4], a[5]);
+    case 7: return ((bn_method7)code)(closure, r, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+    default: return ((bn_method8)code)(closure, r, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    }
+}
+
+static void fillSite(struct bn_site *site, oop selector, oop vtable, uint32_t count)
+{
+  struct bn_entry *old= site->entry;
+  bn_fill(&site->entry, selector, vtable, (int)count);
+  if (old && old->vtable && old->vtable != vtable) ++site->changes;
+}
+
+/* A normal send, or one that starts its search at a vtable (from is not 0).
+ * site can be 0. */
+
+static oop send(struct bn_site *site, oop selector, oop from, oop receiver, uint32_t count, const uint32_t *w, oop *l)
+{
+  oop a[8], closure= 0;
   if (count > 8)
     {
       oop arguments= bn_vector(count, 0);
       for (uint32_t i= 0;  i < count;  ++i) asVector(arguments)->elements[i]= l[w[i]];
-      return bn_apply(closure ? closure : bn.bind(selector, receiver), receiver, arguments);
+      return bn_apply(from ? bn.bindIn(selector, from, receiver) : bn.bind(selector, receiver), receiver, arguments);
     }
   for (uint32_t i= 0;  i < count;  ++i) a[i]= l[w[i]];
-  if (closure)
-    switch (count)
-      {
-      case 0: return bn_call0(closure, receiver);
-      case 1: return bn_call1(closure, receiver, a[0]);
-      case 2: return bn_call2(closure, receiver, a[0], a[1]);
-      case 3: return bn_call3(closure, receiver, a[0], a[1], a[2]);
-      case 4: return bn_call4(closure, receiver, a[0], a[1], a[2], a[3]);
-      case 5: return bn_call5(closure, receiver, a[0], a[1], a[2], a[3], a[4]);
-      case 6: return bn_call6(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5]);
-      case 7: return bn_call7(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
-      default: return bn_call8(closure, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-      }
+  if (site)
+    {
+      oop vtable= from ? from : bn_vtable(receiver);
+      struct bn_entry *entry= site->entry;
+      if (entry && vtable && entry->vtable == vtable) return callMethod(entry->method, entry->closure, receiver, count, a);
+      fillSite(site, selector, vtable, count);
+    }
+  if (from)
+    {
+      closure= bn.bindIn(selector, from, receiver);
+      if (((struct bn_closure *)closure)->arity == (int)count)
+	return callMethod(((struct bn_closure *)closure)->method, closure, receiver, count, a);
+      return bn_apply(closure, receiver, bn_vector(count, a));
+    }
   switch (count)
     {
     case 0: return bn.send0(selector, receiver);
@@ -99,6 +126,27 @@ static oop send(oop closure, oop selector, oop receiver, uint32_t count, const u
     case 6: return bn.send6(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5]);
     case 7: return bn.send7(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
     default: return bn.send8(selector, receiver, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    }
+}
+
+/* The site of the operation whose operands are at w */
+
+#define SITE	(flat->sites ? flat->sites + (w - words) : 0)
+#define PLACE	((struct bn_place **)&flat->sites[w - words].entry)
+
+/* A function that runs a second time gets sites. */
+
+static inline void warm(struct bn_flat *flat)
+{
+  if (++flat->heat == 2 && !flat->sites)
+    {
+      struct bn_place **place= 0;
+      flat->sites= bn_pointers(flat->size * sizeof(*flat->sites));
+      for (size_t i= 0;  i < flat->size;  ++i)
+	{
+	  place= (struct bn_place **)&flat->sites[i].entry;
+	  *place= &bn_noPlace;		/* also right for an entry: the vtable is the first word of both */
+	}
     }
 }
 
@@ -131,17 +179,29 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
 	case op_setGlobal:	((struct bn_assoc *)k[w[0]])->value= l[w[1]];			w += 2;  break;
 	case op_state:		l[w[0]]= asVector(state(flat, l, w[1]))->elements[w[2]];	w += 3;  break;
 	case op_setState:	asVector(state(flat, l, w[0]))->elements[w[1]]= l[w[2]];	w += 3;  break;
-	case op_slot:		l[w[0]]= bn.send1(s_slotAt_, l[w[1]], k[w[2]]);			w += 3;  break;
-	case op_setSlot:	l[w[0]]= bn.send2(s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);	w += 4;  break;
+	case op_slot:
+	  if (flat->sites)
+	    l[w[0]]= bn_slot(PLACE, s_slotAt_, l[w[1]], k[w[2]]);
+	  else
+	    l[w[0]]= bn.send1(s_slotAt_, l[w[1]], k[w[2]]);
+	  w += 3;
+	  break;
+	case op_setSlot:
+	  if (flat->sites)
+	    l[w[0]]= bn_setSlot(PLACE, s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);
+	  else
+	    l[w[0]]= bn.send2(s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);
+	  w += 4;
+	  break;
 	case op_send:
-	  l[w[0]]= send(0, k[w[1]], l[w[2]], w[3], w + 4, l);
+	  l[w[0]]= send(SITE, k[w[1]], 0, l[w[2]], w[3], w + 4, l);
 	  w += 4 + w[3];
 	  break;
 	case op_sendIn:
 	  {
 	    oop vtable= k[w[2]];
 	    if (w[3]) vtable= ((struct bn_vtable *)vtable)->delegate;
-	    l[w[0]]= send(bn.bindIn(k[w[1]], vtable, l[w[4]]), 0, l[w[4]], w[5], w + 6, l);
+	    l[w[0]]= send(SITE, k[w[1]], vtable, l[w[4]], w[5], w + 6, l);
 	    w += 6 + w[5];
 	    break;
 	  }
@@ -159,7 +219,8 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
 	case op_skip:		w= bn_isError(l[w[0]]) ? w + 2 : words + w[1] - 1;		break;
 	case op_check:
 	  bn_check();
-	  if (bn.hot && ++flat->heat >= bn.heat)
+	  warm(flat);
+	  if (bn.hot && flat->heat >= bn.heat)
 	    {
 	      bn_code loop= askForCode(flat, code, (size_t)(w - words) + 1);
 	      if (loop) return ((oop (*)(oop *, struct bn_frame *, struct bn_home *))loop)(l, frame, home);
@@ -237,18 +298,7 @@ static oop runNewCode(oop closure, oop self, int count, const oop *a)
       ((struct bn_closure *)closure)->method= code;
       if (!bn_isKindOf(closure, blockVtable)) bn_flush(bn_intern(flat->info.name));
     }
-  switch (count)
-    {
-    case 0: return ((bn_method0)code)(closure, self);
-    case 1: return ((bn_method1)code)(closure, self, a[0]);
-    case 2: return ((bn_method2)code)(closure, self, a[0], a[1]);
-    case 3: return ((bn_method3)code)(closure, self, a[0], a[1], a[2]);
-    case 4: return ((bn_method4)code)(closure, self, a[0], a[1], a[2], a[3]);
-    case 5: return ((bn_method5)code)(closure, self, a[0], a[1], a[2], a[3], a[4]);
-    case 6: return ((bn_method6)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5]);
-    case 7: return ((bn_method7)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
-    default: return ((bn_method8)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-    }
+  return callMethod(code, closure, self, (uint32_t)count, a);
 }
 
 static oop interpret(oop closure, oop self, int count, const oop *arguments)
@@ -257,7 +307,8 @@ static oop interpret(oop closure, oop self, int count, const oop *arguments)
   struct bn_flat *flat= asFlat(code);
   struct bn_frame frame;
   oop l[flat->locations];
-  if (flat->code == run[count].code && bn.hot && ++flat->heat >= bn.heat) askForCode(flat, code, 0);
+  warm(flat);
+  if (flat->code == run[count].code && bn.hot && flat->heat >= bn.heat) askForCode(flat, code, 0);
   if (flat->code != run[count].code) return runNewCode(closure, self, count, arguments);
   l[0]= closure;
   l[1]= self;
@@ -298,8 +349,8 @@ static oop run8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f,
 
 static const struct bn_function run[10]=
 {
-#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION }
-  NAME(run0), NAME(run1), NAME(run2), NAME(run3), NAME(run4), NAME(run5), NAME(run6), NAME(run7), NAME(run8), { 0, 0 }
+#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION, 0, 0 }
+  NAME(run0), NAME(run1), NAME(run2), NAME(run3), NAME(run4), NAME(run5), NAME(run6), NAME(run7), NAME(run8), { 0 }
 };
 
 bn_code bn_interpreter(int arity)

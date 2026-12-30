@@ -350,12 +350,15 @@ class Parser(Scanner):
             return self.parse_extern()
         if self.type == "[":
             return self.parse_exec()
+        start = self.start
         name = self.take_identifier("syntax error")
         if self.type in (":", "("):
             return self.parse_prototype(name)
         if self.type == "assign":
             return self.parse_definition(name)
-        return self.parse_method(name)
+        node = self.parse_method(name)
+        node.source = self.text[start : self.previous_end]
+        return node
 
     def parse(self):
         """Answer the next declaration, or None at the end of the file."""

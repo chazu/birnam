@@ -322,9 +322,9 @@ static oop layout__updateFrom_(oop closure, oop self, oop copy)
 
 static const struct bn_function names[]=
 {
-#define NAME(FUNCTION)	{ "object." #FUNCTION, (bn_code)FUNCTION }
+#define NAME(FUNCTION)	{ "object." #FUNCTION, (bn_code)FUNCTION, 0, 0 }
   NAME(slotAt_), NAME(slotAt_put_), NAME(slotNames), NAME(addSlot_), NAME(slots_), NAME(delegated), NAME(clone), NAME(new), NAME(own),
-  NAME(writeOn_), NAME(updateFrom_), NAME(layout__writeOn_), NAME(layout__updateFrom_), { 0, 0 }
+  NAME(writeOn_), NAME(updateFrom_), NAME(layout__writeOn_), NAME(layout__updateFrom_), { 0 }
 };
 
 void bn_initObjects(void)

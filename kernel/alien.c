@@ -290,7 +290,7 @@ static oop setField(oop closure, oop self, oop value)
   return bn_isError(kept) ? kept : value;
 }
 
-static const struct bn_function names[]= { { "getField", (bn_code)getField }, { "setField", (bn_code)setField }, { 0, 0 } };
+static const struct bn_function names[]= { { "getField", (bn_code)getField, 0, 0 }, { "setField", (bn_code)setField, 0, 0 }, { 0 } };
 
 void bn_initMemory(void)
 {

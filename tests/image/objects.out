@@ -61,7 +61,7 @@ true
 Point3 describe		[ ^super describe, ' in space' ]
 Object find: item in: all	[ all do: [:each | each = item ifTrue: [^'found']].  ^'not found' ]
 Lib sum: a : b		[ ^(self many: a : 0 : b : 0 : 0 : 0 : 0 : 0 : 0 : 0) ]
-nil
+'Object println		[ self print.  '\n' put ]'
 'a new point'
 'a new point in space'
 'the only one'

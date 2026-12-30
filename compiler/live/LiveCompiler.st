@@ -51,14 +51,21 @@ LiveSystem isError: anObject		{ return bn_boolean(bn_isError(v_anObject)); }	"al
 LiveSystem familyNameOf: anObject	{ const char *name= bn_familyName(v_anObject);  return bn_text(name, strlen(name)); }
 LiveSystem run: aClosure		{ return bn_call0(v_aClosure, bn_nil); }
 
-"The source text of a method, or nil if the C compiler made it."
+"The source text of a method, or nil if it is a C function of the kernel"
 
 LiveSystem sourceOf: selector in: anObject
 [
     | code |
     code := self codeOf: selector asSymbol in: anObject.
-    ^code == nil ifFalse: [code source]
+    ^code == nil ifTrue: [self librarySourceOf: selector asSymbol in: anObject] ifFalse: [code source]
 ]
+
+LiveSystem librarySourceOf: selector in: anObject
+{
+  oop closure= bn_lookup(bn_vtable(v_anObject), v_selector);
+  const struct bn_function *function= closure == bn_nil || bn_isError(closure) ? 0 : bn_functionFor(((struct bn_closure *)closure)->method);
+  return function && function->source ? bn_text(function->source, strlen(function->source)) : bn_nil;
+}
 
 LiveSystem codeOf: selector in: anObject	"the FlatCode of a live method, or nil"
 {
