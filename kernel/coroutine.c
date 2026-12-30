@@ -29,13 +29,22 @@
 # if __has_feature(address_sanitizer)
 #  define FIBERS 1
 # endif
+# if __has_feature(thread_sanitizer)
+#  define THREAD_FIBERS 1
+# endif
 #endif
 #if defined(__SANITIZE_ADDRESS__)
 # define FIBERS 1
 #endif
+#if defined(__SANITIZE_THREAD__)
+# define THREAD_FIBERS 1
+#endif
 
 #if defined(FIBERS)
 # include <sanitizer/common_interface_defs.h>
+#endif
+#if defined(THREAD_FIBERS)
+# include <sanitizer/tsan_interface.h>
 #endif
 
 /* ---- the switch ---- */
@@ -204,31 +213,143 @@ static void freeMapping(void *address)
 /* ---- coroutines ---- */
 
 static oop coroutineVtable;
-static _Thread_local oop running;		/* the coroutine of this thread */
 
 static struct bn_coroutine *asCoroutine(oop object)	{ return (struct bn_coroutine *)object; }
 
+/* What the kernel knows about one thread.  The timer writes into the context
+ * that runs.  The lock keeps it from a context that has just stopped, because
+ * the collector could free that one. */
+
+struct worker
+{
+  struct worker *next;
+  struct bn_coroutine *running;
+  oop process;
+  oop block;					/* what the thread starts with */
+  char lock;
+};
+
+static struct worker mainWorker;
+static struct worker *workers= &mainWorker;	/* a new one goes to the front, and none goes away */
+static _Thread_local struct worker *thisWorker= &mainWorker;
+
+static void lockWorker(struct worker *worker)	{ while (__atomic_test_and_set(&worker->lock, __ATOMIC_ACQUIRE)); }
+static void unlockWorker(struct worker *worker)	{ __atomic_clear(&worker->lock, __ATOMIC_RELEASE); }
+
 /* These are not inline, because a coroutine can continue on another thread. */
 
-__attribute__((noinline)) oop bn_currentCoroutine(void)	{ return running; }
+__attribute__((noinline)) oop bn_currentCoroutine(void)		{ return (oop)thisWorker->running; }
+__attribute__((noinline)) oop bn_currentProcess(void)		{ return thisWorker->process ? thisWorker->process : bn_nil; }
+__attribute__((noinline)) void bn_setProcess(oop process)	{ thisWorker->process= process; }
+__attribute__((noinline)) static int getError(void)		{ return errno; }
+__attribute__((noinline)) static void setError(int error)	{ errno= error; }
 
-/* The timer writes into the context that runs.  The lock keeps it from a
- * context that has just stopped, because the collector could free that one. */
-
-static struct bn_context *timed= 0;
-static char timedLock= 0;
-
-static void lockTimed(void)	{ while (__atomic_test_and_set(&timedLock, __ATOMIC_ACQUIRE)); }
-static void unlockTimed(void)	{ __atomic_clear(&timedLock, __ATOMIC_RELEASE); }
-
-__attribute__((noinline)) static void setRunning(oop coroutine)
+__attribute__((noinline)) static void setRunning(struct bn_coroutine *coroutine)
 {
-  running= coroutine;
-  bn_useContext(&asCoroutine(coroutine)->context);
-  lockTimed();
-  timed= &asCoroutine(coroutine)->context;
-  unlockTimed();
+  struct worker *worker= thisWorker;
+  bn_useContext(&coroutine->context);
+  lockWorker(worker);
+  worker->running= coroutine;
+  unlockWorker(worker);
 }
+
+/* Each computation that runs now gets a request to pause. */
+
+void bn_pauseAll(void)
+{
+  for (struct worker *each= __atomic_load_n(&workers, __ATOMIC_ACQUIRE);  each;  each= each->next)
+    {
+      lockWorker(each);
+      if (each->running) bn_requestPause(&each->running->context);
+      unlockWorker(each);
+    }
+}
+
+/* ---- the lock of the scheduler ---- */
+
+static pthread_mutex_t processLock= PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t processReady;
+static int threads= 1, idlers= 0;
+
+/* One coroutine can take the lock, and the next one releases it on the same
+ * thread.  The thread sanitizer thinks that a coroutine is a thread, so it
+ * must hear what the lock means. */
+
+static void takeLock(void)
+{
+  if (!bn_isParallel) return;
+  pthread_mutex_lock(&processLock);
+#if defined(THREAD_FIBERS)
+  __tsan_acquire(&processReady);
+#endif
+}
+
+static void giveLock(void)
+{
+  if (!bn_isParallel) return;
+#if defined(THREAD_FIBERS)
+  __tsan_release(&processReady);
+#endif
+  pthread_mutex_unlock(&processLock);
+}
+
+void bn_lockProcesses(void)
+{
+  if (bn_context()->locks++) return;
+  bn_hold();
+  takeLock();
+}
+
+void bn_unlockProcesses(void)
+{
+  if (--bn_context()->locks) return;
+  giveLock();
+  bn_release();
+}
+
+int64_t bn_time(void)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+int bn_waitForProcess(int64_t until)
+{
+  int64_t left= until < 0 ? 0 : until - bn_time();
+  struct timespec time;
+  if (until < 0 && idlers + 1 == threads) return 0;
+  if (until >= 0 && left <= 0) return 1;
+  fflush(stdout);
+  time.tv_sec= left / 1000000;
+  time.tv_nsec= left % 1000000 * 1000;
+  if (!bn_isParallel) return nanosleep(&time, 0), 1;
+  ++idlers;
+#if defined(THREAD_FIBERS)
+  __tsan_release(&processReady);
+#endif
+  if (until < 0)
+    pthread_cond_wait(&processReady, &processLock);
+  else
+    {
+#if defined(__APPLE__)
+      pthread_cond_timedwait_relative_np(&processReady, &processLock, &time);
+#else
+      time.tv_sec= until / 1000000;
+      time.tv_nsec= until % 1000000 * 1000;
+      pthread_cond_timedwait(&processReady, &processLock, &time);
+#endif
+    }
+#if defined(THREAD_FIBERS)
+  __tsan_acquire(&processReady);
+#endif
+  --idlers;
+  return 1;
+}
+
+void bn_signalProcess(void)	{ if (idlers) pthread_cond_signal(&processReady); }
+
+/* ---- the life of a coroutine ---- */
 
 static struct bn_stack *newStack(void)
 {
@@ -237,12 +358,13 @@ static struct bn_stack *newStack(void)
   return stack;
 }
 
-/* The address above the stack that the operating system made for this thread. */
+/* The stack that the operating system made for this thread. */
 
-static char *stackBase(void)
+static void findStack(struct bn_stack *stack)
 {
 #if defined(__APPLE__)
-  return pthread_get_stackaddr_np(pthread_self());
+  stack->base= pthread_get_stackaddr_np(pthread_self());
+  stack->low= stack->base - pthread_get_stacksize_np(pthread_self());
 #else
   pthread_attr_t attributes;
   void *low= 0;
@@ -250,7 +372,8 @@ static char *stackBase(void)
   pthread_getattr_np(pthread_self(), &attributes);
   pthread_attr_getstack(&attributes, &low, &size);
   pthread_attr_destroy(&attributes);
-  return (char *)low + size;
+  stack->low= low;
+  stack->base= (char *)low + size;
 #endif
 }
 
@@ -264,13 +387,15 @@ oop bn_coroutine(oop family, oop block)
   return coroutine;
 }
 
-/* The first thing after each switch, on the stack that continues. */
+/* The first thing after each switch, on the stack that continues.  The last
+ * coroutine counts as stopped only now: before this, its registers were not
+ * all in memory, and another thread could not continue it. */
 
 static void arrive(struct bn_coroutine *here)
 {
   struct bn_coroutine *last= here->last;
-  setRunning((oop)here);
-  here->state= bn_running;
+  int hadLock= last->context.locks != 0;
+  setRunning(here);
   here->stack->pointer= 0;
   here->last= 0;
 #if defined(FIBERS)
@@ -279,25 +404,35 @@ static void arrive(struct bn_coroutine *here)
   if (last->state == bn_ended)
     {
       struct mapping *mapping= last->mapping;
+#if defined(THREAD_FIBERS)
+      __tsan_destroy_fiber(last->fiber);
+#endif
       if (bn.whenFree) bn.whenFree(last->stack, 0, 0);
       last->mapping= 0;
       last->stack= 0;
       freeMapping(mapping);
     }
+  else
+    __atomic_store_n(&last->state, bn_stopped, __ATOMIC_RELEASE);
   if (bn.switched) bn.switched();
+  if (hadLock && !here->context.locks) giveLock();
+  if (!hadLock && here->context.locks) takeLock();
 }
 
 static void switchTo(struct bn_coroutine *here, struct bn_coroutine *to)
 {
-  int error= errno;
+  int error= getError();
   to->last= here;
   if (bn.switches) bn.switches(to->stack);
 #if defined(FIBERS)
   __sanitizer_start_switch_fiber(here->state == bn_ended ? 0 : &here->fiber, to->stack->low, (size_t)(to->stack->base - to->stack->low));
 #endif
+#if defined(THREAD_FIBERS)
+  __tsan_switch_to_fiber(to->fiber, 0);
+#endif
   bn_switch(&here->stack->pointer, to->stack->pointer);
   arrive(here);
-  errno= error;
+  setError(error);
 }
 
 static oop mainCoroutine;
@@ -329,8 +464,29 @@ static int start(struct bn_coroutine *coroutine)
   coroutine->mapping= mapping;
   coroutine->stack= stack;
   stack->pointer= words;
-  coroutine->state= bn_stopped;
+#if defined(THREAD_FIBERS)
+  coroutine->fiber= __tsan_create_fiber(0);
+#endif
   return 1;
+}
+
+/* Only one thread can continue a coroutine.  After this, its state is
+ * bn_running, or the answer is the state that makes it impossible.  bn_new:
+ * there is no memory for a stack. */
+
+static int claim(struct bn_coroutine *coroutine, struct bn_coroutine *starter)
+{
+  int state= bn_stopped;
+  if (__atomic_compare_exchange_n(&coroutine->state, &state, bn_running, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) return bn_stopped;
+  if (state != bn_new) return state;
+  if (!__atomic_compare_exchange_n(&coroutine->state, &state, bn_running, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) return bn_running;
+  if (start(coroutine))
+    {
+      if (coroutine->next == bn_nil) coroutine->next= (oop)starter;
+      return bn_stopped;
+    }
+  __atomic_store_n(&coroutine->state, bn_new, __ATOMIC_RELEASE);
+  return bn_new;
 }
 
 /* The first function on a new stack. */
@@ -346,8 +502,7 @@ static _Noreturn void run(void *address)
   next= asCoroutine(here->next);
   here->next= bn_nil;
   here->value= answer;
-  if (next->state == bn_new && start(next) && next->next == bn_nil) next->next= mainCoroutine;
-  if (next->state != bn_stopped)
+  if (claim(next, asCoroutine(mainCoroutine)) != bn_stopped)
     {
       fflush(stdout);
       fprintf(stderr, "birnam: a coroutine has ended, and the next one cannot continue\n");
@@ -364,15 +519,13 @@ oop bn_transfer(oop to, oop value)
   struct bn_coroutine *next= asCoroutine(to);
   if (!bn_isKindOf(to, coroutineVtable)) return bn_fail("wrongType", "the object is not a coroutine", bn_nil, to);
   if (to == here) return value;
-  if (next->state == bn_ended) return bn_fail("ended", "the coroutine has ended", bn_nil, to);
-  if (next->state == bn_running) return bn_fail("isRunning", "the coroutine runs on another thread", bn_nil, to);
-  if (next->state == bn_new)
+  switch (claim(next, asCoroutine(here)))
     {
-      if (!start(next)) return bn_fail("noMemory", "there is no memory for the stack of a coroutine", bn_nil, to);
-      if (next->next == bn_nil) next->next= here;
+    case bn_new:	return bn_fail("noMemory", "there is no memory for the stack of a coroutine", bn_nil, to);
+    case bn_ended:	return bn_fail("ended", "the coroutine has ended", bn_nil, to);
+    case bn_running:	return bn_fail("isRunning", "the coroutine runs on another thread", bn_nil, to);
     }
   next->value= value;
-  asCoroutine(here)->state= bn_stopped;
   switchTo(asCoroutine(here), next);
   value= asCoroutine(here)->value;
   asCoroutine(here)->value= bn_nil;
@@ -398,9 +551,7 @@ static void *timer(void *unused)
       time.tv_sec= now / 1000000;
       time.tv_nsec= (long)(now % 1000000) * 1000;
       nanosleep(&time, 0);
-      lockTimed();
-      if (timed) bn_requestPause(timed);
-      unlockTimed();
+      bn_pauseAll();
     }
   return 0;
 }
@@ -461,14 +612,71 @@ static oop adopt(oop family)
 {
   oop coroutine= bn_coroutine(family, bn_nil);
   struct bn_coroutine *payload= asCoroutine(coroutine);
-  payload->context= *bn_context();
   payload->stack= newStack();
   if (!payload->stack) return 0;
-  payload->stack->low= (char *)payload->context.low;
-  payload->stack->base= stackBase();
+  findStack(payload->stack);
+  if (thisWorker == &mainWorker)
+    payload->context= *bn_context();
+  else
+    bn_initContext(&payload->context, payload->stack->low);
   payload->state= bn_running;
-  setRunning(coroutine);
+#if defined(THREAD_FIBERS)
+  payload->fiber= __tsan_get_current_fiber();
+#endif
+  setRunning(payload);
   return coroutine;
+}
+
+/* ---- new threads ---- */
+
+static void *runThread(void *address)
+{
+  thisWorker= address;
+  if (!adopt(coroutineVtable)) abort();
+  bn_call0(((struct worker *)address)->block, ((struct worker *)address)->block);
+  fflush(stdout);
+  fprintf(stderr, "birnam: the block of a thread has ended\n");
+  exit(1);
+}
+
+static int createThread(void *(*function)(void *), void *argument)
+{
+  pthread_t thread;
+  int error= pthread_create(&thread, 0, function, argument);
+  if (!error) pthread_detach(thread);
+  return error;
+}
+
+/* The first call makes the locks work.  A computation that is between
+ * bn_lockProcesses() and bn_unlockProcesses() then has the lock. */
+
+static void beParallel(void)
+{
+  pthread_condattr_t attributes;
+  if (bn_isParallel) return;
+  pthread_condattr_init(&attributes);
+#if !defined(__APPLE__)
+  pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+#endif
+  pthread_cond_init(&processReady, &attributes);
+  pthread_condattr_destroy(&attributes);
+  bn_isParallel= 1;
+  if (bn_context()->locks) takeLock();
+}
+
+oop bn_startThread(oop block)
+{
+  struct worker *worker= bn_pointers(sizeof(*worker));
+  int error= 0;
+  beParallel();
+  bn_lockProcesses();
+  worker->block= block;
+  worker->next= workers;
+  __atomic_store_n(&workers, worker, __ATOMIC_RELEASE);
+  error= (bn.thread ? bn.thread : createThread)(runThread, worker);
+  if (!error) ++threads;
+  bn_unlockProcesses();
+  return error ? bn_fail("noThread", strerror(error), bn_nil, bn_nil) : block;
 }
 
 void bn_initCoroutines(void)

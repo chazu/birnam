@@ -89,6 +89,7 @@ struct bn_kernel
   struct bn_stack *(*stack)(void);		/* memory for a struct bn_stack, or 0: calloc() */
   void (*switches)(struct bn_stack *to);	/* runs before a coroutine continues on another stack, or 0 */
   void (*switched)(void);			/* ... and after it, on that stack, or 0 */
+  int (*thread)(void *(*function)(void *), void *argument);	/* starts a thread that can use objects.  Answers 0 if it did */
   void (*whenFree)(void *memory, void (*action)(void *data), void *data);	/* runs action when nothing refers to memory.  0: never */
   bn_code (*hot)(oop flat, size_t position);	/* the interpreter asks for machine code, or 0; see struct bn_flat */
   uint32_t heat;				/* ... after so many calls and ends of loops */
@@ -198,6 +199,9 @@ static inline size_t bn_hash(oop a, oop b, int bits)
   return ((((uintptr_t)a >> 4) + (uintptr_t)b * 3) * (uintptr_t)0x9E3779B97F4A7C15u) >> (64 - bits);
 }
 
+/* An entry and a place never change, but a flush writes 0 into the vtable.  So
+ * a thread can use one without a lock. */
+
 struct bn_entry { oop vtable, selector, closure;  bn_code method;  int arity; };
 struct bn_place { oop vtable, name;  size_t offset; };	/* offset: from the payload, in words */
 
@@ -238,8 +242,20 @@ struct bn_context
   uintptr_t serial;
   int held;					/* if not 0, a request to pause waits */
   int waits;					/* there is such a request */
+  int locks;					/* calls of bn_lockProcesses() without bn_unlockProcesses() */
+  const char *starting;				/* the name of the module that starts now, or 0 */
+  int cError;					/* errno after the last call of a C function */
   oop pending;					/* the _error of a callback, or 0.  It answers the call of the C function */
 };
+
+/* Several threads can run computations at the same time.  The kernel's tables
+ * have one lock.  No send and no transfer may run while a thread has it.  It
+ * can nest, and it does nothing before the second thread starts. */
+
+extern int bn_isParallel;
+
+void bn_lock(void);
+void bn_unlock(void);
 
 struct bn_context *bn_context(void);
 void bn_useContext(struct bn_context *context);
@@ -329,6 +345,32 @@ void bn_initCoroutines(void);
 
 void bn_timeSlice(unsigned microseconds);
 
+/* ---- threads ---- */
+
+/* A thread runs a coroutine, and that coroutine can later continue on another
+ * thread.  Each thread remembers one object for the scheduler: the process that
+ * runs there.  A plain bn_transfer() does not change it. */
+
+oop  bn_currentProcess(void);			/* or nil */
+void bn_setProcess(oop process);
+void bn_pauseAll(void);				/* bn_requestPause() for each computation that runs */
+oop  bn_startThread(oop block);			/* the block must not end */
+
+/* The lock of the scheduler.  The current computation does not pause while it
+ * has the lock.  The lock can nest.  At a transfer, the coroutine that
+ * continues has the lock if it had it when it stopped, and not otherwise. */
+
+void bn_lockProcesses(void);
+void bn_unlockProcesses(void);
+
+/* For a thread that has the lock and nothing to do: wait without the lock for
+ * a bn_signalProcess(), or until a time.  -1: no such time.  Answers 0 without
+ * a wait if there is no time and all other threads wait, too. */
+
+int64_t bn_time(void);				/* in microseconds, from any fixed start */
+int  bn_waitForProcess(int64_t until);
+void bn_signalProcess(void);
+
 void bn_printFrames(void);			/* the active calls, newest first, on stderr */
 
 /* ---- failures ---- */
@@ -386,12 +428,27 @@ static inline int bn_test(oop value)
 
 /* ---- sends from compiled code ---- */
 
+/* Another thread can change a site at any time.  The processor reads the words
+ * of the entry after the address of the entry, because they depend on it.  The
+ * thread sanitizer does not know this rule. */
+
+#if defined(__SANITIZE_THREAD__)
+# define BN_READ(PLACE)		__atomic_load_n(PLACE, __ATOMIC_ACQUIRE)
+#elif defined(__has_feature)
+# if __has_feature(thread_sanitizer)
+#  define BN_READ(PLACE)	__atomic_load_n(PLACE, __ATOMIC_ACQUIRE)
+# endif
+#endif
+#if !defined(BN_READ)
+# define BN_READ(PLACE)		__atomic_load_n(PLACE, __ATOMIC_RELAXED)
+#endif
+
 #define BN_VTABLE(OBJECT)	(((oop *)(OBJECT))[-1])
-#define BN_HIT(ENTRY, RECEIVER)	((RECEIVER) && __builtin_expect((ENTRY)->vtable == BN_VTABLE(RECEIVER), 1))
+#define BN_HIT(ENTRY, RECEIVER)	((RECEIVER) && __builtin_expect(BN_READ(&(ENTRY)->vtable) == BN_VTABLE(RECEIVER), 1))
 
 static inline oop bn_site0(struct bn_entry **site, oop selector, oop r)
 {
-  struct bn_entry *entry= *site;
+  struct bn_entry *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((bn_method0)entry->method)(entry->closure, r);
   bn_fill(site, selector, bn_vtable(r), 0);
   return bn.send0(selector, r);
@@ -399,7 +456,7 @@ static inline oop bn_site0(struct bn_entry **site, oop selector, oop r)
 
 static inline oop bn_site1(struct bn_entry **site, oop selector, oop r, oop a)
 {
-  struct bn_entry *entry= *site;
+  struct bn_entry *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((bn_method1)entry->method)(entry->closure, r, a);
   bn_fill(site, selector, bn_vtable(r), 1);
   return bn.send1(selector, r, a);
@@ -407,7 +464,7 @@ static inline oop bn_site1(struct bn_entry **site, oop selector, oop r, oop a)
 
 static inline oop bn_site2(struct bn_entry **site, oop selector, oop r, oop a, oop b)
 {
-  struct bn_entry *entry= *site;
+  struct bn_entry *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((bn_method2)entry->method)(entry->closure, r, a, b);
   bn_fill(site, selector, bn_vtable(r), 2);
   return bn.send2(selector, r, a, b);
@@ -415,7 +472,7 @@ static inline oop bn_site2(struct bn_entry **site, oop selector, oop r, oop a, o
 
 static inline oop bn_site3(struct bn_entry **site, oop selector, oop r, oop a, oop b, oop c)
 {
-  struct bn_entry *entry= *site;
+  struct bn_entry *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((bn_method3)entry->method)(entry->closure, r, a, b, c);
   bn_fill(site, selector, bn_vtable(r), 3);
   return bn.send3(selector, r, a, b, c);
@@ -425,7 +482,7 @@ static inline oop bn_site3(struct bn_entry **site, oop selector, oop r, oop a, o
 
 static inline oop bn_slot(struct bn_place **site, oop selector, oop r, oop name)
 {
-  struct bn_place *entry= *site;
+  struct bn_place *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((oop *)r)[entry->offset];
   bn_fillPlace(site, r, name);
   return bn.send1(selector, r, name);
@@ -433,7 +490,7 @@ static inline oop bn_slot(struct bn_place **site, oop selector, oop r, oop name)
 
 static inline oop bn_setSlot(struct bn_place **site, oop selector, oop r, oop name, oop value)
 {
-  struct bn_place *entry= *site;
+  struct bn_place *entry= BN_READ(site);
   if (BN_HIT(entry, r)) return ((oop *)r)[entry->offset]= value;
   bn_fillPlace(site, r, name);
   return bn.send2(selector, r, name, value);
@@ -490,6 +547,7 @@ extern const char *bn_operations[];		/* the names of the operations and the kind
 
 oop bn_flat(const struct bn_flat *flat);
 oop bn_flatClosure(oop code);
+void bn_initFlat(void);				/* bn_initValues() calls it */
 bn_code bn_interpreter(int arity);		/* the function that interprets a _flat with this arity */
 
 /* Continue at a position (from 1) of a call that began somewhere else.  Who
@@ -505,7 +563,7 @@ oop bn_run(oop code, oop *locations, struct bn_frame *frame, struct bn_home *hom
  * interpreter.  The code looks at valid at its start and after each operation
  * that can run unknown code. */
 
-struct bn_version { uintptr_t valid;  oop flat;  bn_code code;  uintptr_t serial; };	/* code: for calls, or 0 */
+struct bn_version { uintptr_t valid;  oop flat;  bn_code code;  uintptr_t serial, changes; };	/* code: for calls, or 0 */
 
 oop  bn_version(oop flat);			/* an object with this payload */
 void bn_assume(oop version, oop selector);

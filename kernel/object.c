@@ -129,20 +129,28 @@ static size_t offsetIn(oop vtable, oop name)
   return NO_PLACE;
 }
 
-static struct bn_place *findPlace(oop object, oop name)
+static struct bn_place *findOrMakePlace(oop vtable, oop name)
 {
-  oop vtable= bn_vtable(object);
   size_t index= bn_hash(vtable, name, placeBits), offset= NO_PLACE;
   struct bn_place *known= 0;
   for (size_t i= 0;  i < 2;  ++i)
     if ((known= places[index ^ i]) && known->vtable == vtable && known->name == name)
       return known->offset == NO_PLACE ? &bn_noPlace : known;
   offset= offsetIn(vtable, name);
-  if ((known= places[index ^ 1])) known->vtable= 0;
+  if ((known= places[index ^ 1])) __atomic_store_n(&known->vtable, 0, __ATOMIC_RELEASE);
   places[index ^ 1]= places[index];
   places[index]= known= bn_pointers(sizeof(*known));
   *known= (struct bn_place){ vtable, name, offset };
   return offset == NO_PLACE ? &bn_noPlace : known;
+}
+
+static struct bn_place *findPlace(oop object, oop name)
+{
+  struct bn_place *place= 0;
+  bn_lock();
+  place= findOrMakePlace(bn_vtable(object), name);
+  bn_unlock();
+  return place;
 }
 
 /* This is true until a method for one of the two messages changes. */
@@ -207,7 +215,9 @@ static oop addSlot_(oop closure, oop self, oop name)
   if (!layout) return notOrdinary(self);
   if (!bn_isKindOf(name, selectorVtable)) return bn_fail("wrongType", "a slot name must be a _selector", bn_nil, name);
   if (place(self, name) || isAdded(self, name)) return bn_fail("slotExists", "the object has this slot", name, self);
+  bn_lock();
   layout->added= append(layout->added, 1, &name);
+  bn_unlock();
   return self;
 }
 

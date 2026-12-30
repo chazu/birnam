@@ -4,7 +4,7 @@
 
 #include <string.h>
 
-static oop integerVtable, characterVtable, floatVtable, stringVtable, bytesVtable, blockVtable;
+static oop integerVtable, characterVtable, floatVtable, stringVtable, bytesVtable, blockVtable, selectorVtable;
 
 static oop number(oop vtable, int64_t value)
 {
@@ -52,8 +52,6 @@ oop bn_float(double value)
 
 int bn_isBytes(oop object)
 {
-  static oop selectorVtable= 0;
-  if (!selectorVtable) selectorVtable= bn_vtable(bn_intern(""));
   return bn_isKindOf(object, stringVtable) || bn_isKindOf(object, bytesVtable) || bn_isKindOf(object, selectorVtable);
 }
 
@@ -113,6 +111,7 @@ void bn_initValues(void)
   bn_export("_byteArray", bytes(bytesVtable= family(object), 0, 0));
   blockVtable= family(bn_import("_closure"));
   makeShared();
+  selectorVtable= bn_vtable(bn_intern(""));
   bn_export("_flat",	  bn_alloc(family(object), sizeof(struct bn_flat)));
   bn_export("_memory",	  bn_alloc(family(object), sizeof(struct bn_memory)));
   bn_export("_block",	  bn_block((bn_code)value0, 0, bn_nil, bn_nil, 0, 0));
@@ -125,4 +124,5 @@ void bn_initValues(void)
   bn_method(blockVtable, "valueWithArguments:",	 bn_closure1(valueAll, 0));
   bn_method(error, "line", bn_closure0(error__line, 0));
   bn_method(error, "file", bn_closure0(error__file, 0));
+  bn_initFlat();
 }

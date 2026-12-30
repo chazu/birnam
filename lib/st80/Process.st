@@ -3,11 +3,16 @@
 
 { include <stdint.h> }
 { include <stdio.h> }
-{ include <time.h> }
+{ include <unistd.h> }
 
-"[ ... ] fork starts a process.  All processes share the objects.  One of them runs until it waits for
+"[ ... ] fork starts a process.  All processes share the objects.  A process runs until it waits for
  something, or until its time slice ends.  A slice can end at each send and at the end of each loop.
- The program ends when its first process ends."
+ The program ends when its first process ends.
+
+ One process runs at a time.  After  Processes threads: n , up to n processes run at the same time,
+ and a process can go from one thread to another.  Processes that change the same object must use a
+ Lock or a Channel, because others can see each step of a change.  A C function that waits keeps its
+ thread."
 
 "---- one process ----"
 
@@ -60,7 +65,8 @@ Process yield			[ Processes yield ]
 Process sleep: milliseconds	[ Processes sleep: milliseconds ]
 
 Process isEnded			[ ^isEnded ]
-Process coroutine		[ ^coroutine ]
+Process coroutine		[ ^coroutine ]		"where it continues"
+Process coroutine: aCoroutine	[ coroutine := aCoroutine ]
 
 "Wait until the process has ended, and answer the value of its block.  This can be an _error."
 
@@ -133,14 +139,61 @@ Waiter wake: anObject value: aValue
     Processes add: process
 ]
 
-"The current process stops here until something wakes me.  It holds the processor before this, and
+"The current process stops here until something wakes me.  It holds the scheduler before this, and
  not after it."
 
 Waiter wait
 [
+    | isDeadlock |
     isAwake ifFalse: [Processes switch].
+    isDeadlock := isAwake not.
+    isAwake := true.
     Processes release.
-    isAwake ifFalse: [isAwake := true.  ^Processes deadlock]
+    isDeadlock ifTrue: [^Processes deadlock]
+]
+
+"---- a lock ----"
+
+"One process at a time can be between acquire and release.  The others wait in the order of their
+ arrival.  aLock do: aBlock  releases the lock also after a ^ out of the block.  A process that has
+ the lock must not acquire it again."
+
+Lock : Object ( isTaken waiting )
+
+Lock new
+[
+    self := super new.
+    isTaken := false.
+    waiting := OrderedCollection new
+]
+
+Lock acquire
+[
+    | waiter |
+    Processes hold.
+    isTaken
+	ifFalse: [isTaken := true.  Processes release]
+	ifTrue:
+	   [waiter := Waiter new.
+	    waiting addLast: waiter.
+	    waiter wait]
+]
+
+"The first process that waits gets the lock at once."
+
+Lock release
+[
+    | next |
+    Processes hold.
+    [next isNil and: [waiting notEmpty]] whileTrue: [next := waiting removeFirst.  next isAwake ifTrue: [next := nil]].
+    next isNil ifTrue: [isTaken := false] ifFalse: [next wake].
+    Processes release
+]
+
+Lock do: aBlock
+[
+    self acquire.
+    ^aBlock ensure: [self release]
 ]
 
 "---- the scheduler ----"
@@ -149,27 +202,53 @@ Waiter wait
 
 Scheduler : Object (
     first		"the process of the program"
-    current
     ready		"the processes that can run"
+    idle		"coroutines for a thread that has no process"
     sleeping		"pairs: a time and a Waiter, in the order of the times"
     slice		"in milliseconds, or nil before the first process starts"
+    threads
 )
 
 Scheduler new
 [
     self := super new.
-    first := current := Process adopt.
+    self current: (first := Process adopt).
+    threads := 1.
+    idle := OrderedCollection new.
     ready := OrderedCollection new.
     sleeping := OrderedCollection new
 ]
 
-Scheduler current	[ ^current ]
-Scheduler first		[ ^first ]
+"The process on this thread, or nil.  Each thread has its own."
 
-"The current process keeps the processor from hold until release.  They can nest."
+Scheduler current		{ return bn_currentProcess(); }
+Scheduler current: aProcess	{ bn_setProcess(v_aProcess); }
+Scheduler first			[ ^first ]
 
-Scheduler hold		{ bn_hold(); }
-Scheduler release	{ bn_release(); }
+"From hold until release, the current process keeps the scheduler: it does not pause, and no other
+ thread starts or stops a process.  They can nest.  A process that stops gives this to the next one."
+
+Scheduler hold		{ bn_lockProcesses(); }
+Scheduler release	{ bn_unlockProcesses(); }
+
+"---- threads ----"
+
+"The number of threads can only grow."
+
+Scheduler threads		[ ^threads ]
+
+Scheduler threads: anInteger
+[
+    slice isNil ifTrue: [self timeSlice: 10].
+    [threads < anInteger]
+	whileTrue:
+	   [self startThread: [self idle].
+	    threads := threads + 1]
+]
+
+Scheduler startThread: aBlock	{ return bn_startThread(v_aBlock); }
+Scheduler processors		{ return bn_integer(sysconf(_SC_NPROCESSORS_ONLN)); }
+Scheduler signal		{ bn_signalProcess(); }
 
 "The scheduler interrupts a process after this time, if another one is ready.  0: never."
 
@@ -212,81 +291,87 @@ Scheduler add: aProcess
     slice isNil ifTrue: [self timeSlice: 10].
     self hold.
     ready addLast: aProcess.
+    self signal.
     self release
 ]
 
 Scheduler yield
 [
-    (ready isEmpty and: [sleeping isEmpty]) ifTrue: [^self].
+    self current isNil ifTrue: [^self].
     self hold.
-    ready addLast: current.
-    self switch.
+    (ready isEmpty and: [sleeping isEmpty])
+	ifFalse:
+	   [ready addLast: self current.
+	    self switch].
     self release
 ]
 
-"Another process continues.  It can also be the same one."
+"The current process stops, and another one continues on this thread.  It can also be the same one."
 
 Scheduler switch
 [
-    | next |
+    | here next |
     self hold.
+    here := self current.
+    here coroutine: Coroutine current.
     next := self next.
-    next == current
-	ifFalse:
-	   [current := next.
-	    next coroutine transfer: nil].
+    next == here ifFalse: [(self coroutineFor: next) transfer: nil].
     self release
 ]
 
-"The process that can run now.  If there is none, the program waits for the first of those that
- sleep.  If none sleeps, nothing can happen any more, and the first process gets an error."
+"The process that can run now, or nil."
 
 Scheduler next
 [
     self wakeSleeping.
-    [ready isEmpty]
+    ^ready isEmpty ifFalse: [ready removeFirst]
+]
+
+Scheduler coroutineFor: aProcess
+[
+    self current: aProcess.
+    aProcess isNil ifFalse: [^aProcess coroutine].
+    ^idle isEmpty ifTrue: [Coroutine on: [self idle]] ifFalse: [idle removeLast]
+]
+
+"A thread without a process runs this, and waits for one.  If all threads wait and none of the
+ processes sleeps, nothing can happen any more, and the first process gets an error."
+
+Scheduler idle
+[
+    | next |
+    [true]
 	whileTrue:
-	   [sleeping isEmpty ifTrue: [^first].
-	    self pauseUntil: sleeping first first.
-	    self wakeSleeping].
-    ^ready removeFirst
+	   [self hold.
+	    next := self next.
+	    (next isNil and: [(self waitUntil: (sleeping isEmpty ifFalse: [sleeping first first])) not]) ifTrue: [next := first].
+	    next isNil
+		ifFalse:
+		   [idle addLast: Coroutine current.
+		    (self coroutineFor: next) transfer: nil].
+	    self release]
 ]
 
 Scheduler deadlock	{ return bn_fail("deadlock", "all processes wait", bn_nil, bn_nil); }
 
+"The scheduler stays on hold until the coroutine of the process has ended."
+
 Scheduler end: aProcess
 [
-    | next |
     self hold.
     aProcess end.
-    next := self next.
-    current := next.
-    Coroutine current next: next coroutine
+    Coroutine current next: (self coroutineFor: self next)
 ]
 
 "---- time ----"
 
 "in microseconds, from any fixed start"
 
-Scheduler time
-{
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  return bn_integer((int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000);
-}
+Scheduler time		{ return bn_integer(bn_time()); }
 
-Scheduler pauseUntil: microseconds
-{
-  struct timespec now;
-  int64_t left= 0;
-  fflush(stdout);
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  left= bn_integerValue(v_microseconds) - ((int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000);
-  if (left <= 0) return v_self;
-  now.tv_sec= left / 1000000;
-  now.tv_nsec= left % 1000000 * 1000;
-  nanosleep(&now, 0);
-}
+"Wait for a signal or until the time.  false: nothing can end this wait."
+
+Scheduler waitUntil: aTime	{ return bn_boolean(bn_waitForProcess(bn_isInteger(v_aTime) ? bn_integerValue(v_aTime) : -1)); }
 
 Scheduler sleep: milliseconds
 [
@@ -307,7 +392,8 @@ Scheduler wake: aWaiter after: milliseconds
 	whileTrue:
 	   [sleeping at: index put: (sleeping at: index - 1).
 	    index := index - 1].
-    sleeping at: index put: (Array with: time with: aWaiter)
+    sleeping at: index put: (Array with: time with: aWaiter).
+    index = 1 ifTrue: [self signal]		"a thread can already wait for a later time"
 ]
 
 Scheduler wakeSleeping

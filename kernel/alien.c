@@ -12,7 +12,6 @@
 #include <string.h>
 
 static oop memoryVtable;
-static __thread int lastError;
 
 static struct bn_memory *asMemory(oop object)	{ return (struct bn_memory *)object; }
 
@@ -40,7 +39,7 @@ oop bn_memory(oop prototype, size_t size)
   return bn_memoryAt(prototype, bn_pointers(size ? size : 1), size, bn_nil);
 }
 
-int bn_cError(void)	{ return lastError; }
+int bn_cError(void)	{ return bn_context()->cError; }
 
 /* ---- from an object to C ---- */
 
@@ -217,7 +216,7 @@ oop bn_cResult(int kind, size_t size, oop prototype, const void *place)
 {
   struct bn_context *context= bn_context();
   oop pending= context->pending;
-  lastError= errno;
+  context->cError= errno;
   if (!pending) return bn_cLoad(kind, size, prototype, place);
   context->pending= 0;
   return pending;

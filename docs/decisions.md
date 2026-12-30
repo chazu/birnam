@@ -146,6 +146,7 @@ These are the agreed design decisions for the new birnam. If an older document i
 
 - A coroutine has a stack and a `bn_context`: the stack limit, the frames, the handlers and the homes of non-local returns. `aCoroutine transfer: value` stops the current coroutine and continues another one (`kernel/coroutine.c`). It takes about 100 ns.
 - Stacks do not move, because C code can hold addresses in them. A stack has 1 MB of address space (`bn_stackSize`), but a page uses memory only after its first use. Below the stack is a page that stops the program, for C code that uses too much.
+- The payload of a `struct bn_stack` must not have 16, 32 or 64 bytes. For these sizes the collector uses a shortcut that does not call our function for stacks (`kernel/collector.c`).
 - The collector looks into the stack of a coroutine only if something refers to the coroutine. So a process that waits for a thing that nobody else has becomes free. Its `ensure:` blocks do not run.
 - What runs next is a decision of birnam code (`lib/st80/Process.st`). The object `Processes` is the scheduler, and a program can replace it. An image does not contain it.
 - `[ ... ] fork` starts a process. `Channel` gives objects from one process to another, and `Select` waits for the first of several things. `aProcess wait` answers the value of the block.
@@ -153,10 +154,25 @@ These are the agreed design decisions for the new birnam. If an older document i
 - If a process ends with an error and nobody waits for it, birnam prints the error.
 - `^` cannot leave a process. It answers the error `deadReturn` there.
 - Each send, and the end of each loop, checks the stack limit. A request to pause raises the limit, so one check serves both. A timer makes a request after 10 ms (`Processes timeSlice: 10`). It starts with the first process. `0` switches it off, and then a process runs until it waits.
-- So a process can stop at any send, for example between the read and the write in `n := n + 1`. If processes share an object that more than one of them changes, they must use a channel, or `Processes hold` and `release`.
+- So a process can stop at any send, for example between the read and the write in `n := n + 1`. If processes share an object that more than one of them changes, they must use a channel or a `Lock`.
 - Optimized code leaves to the interpreter for a pause at the end of a loop. So it does not write its numbers into memory in each round.
 - `aBlock ensure: another` runs the second block also when `^` leaves the first one.
 - The tests run programs while the processes change at each possible place (`Processes pauseAlways`).
+
+### Several threads
+
+- `Processes threads: 4` lets four processes run at the same time. The start value is 1, because then a program can count on one process at a time. The number can only grow.
+- A process can go from one thread to another at each pause. This is also true for the first process. A thread without a process runs a coroutine that waits for one (`Scheduler idle`).
+- The scheduler has one lock (`Processes hold` and `release`). The process that stops has it, and the coroutine that continues releases it. So no other thread can continue a process before its registers are in memory.
+- The tables of the kernel have one lock (`bn_lock()`): selectors, global names, methods, the method cache, places of slots, and the assumptions of optimized code. A send takes it only if neither its site nor the cache has the method. No birnam code runs while a thread has it.
+- An entry of the cache never changes, except that a flush writes 0 into its vtable. So a site needs no lock.
+- A change of a method is there for a call that begins after it. A loop on another thread can continue with the old optimized code until its next pause.
+- The compiler runs on one thread at a time. The other threads interpret their functions until it has finished.
+- Programs that change an object from two processes without a `Lock` or a `Channel` can lose a change. They do not damage memory in birnam code. C code in a method has no such protection.
+- A C function that waits keeps its thread. A process that waits inside a callback can continue on another thread, and some C libraries do not permit that.
+- Load modules and declare C functions from one process at a time.
+- On 4 threads, 8 processes that only compute are 3.3 times faster than on one. Processes that only exchange objects through a channel without a buffer are 2.4 times slower, because each exchange wakes a thread.
+- `make test-races` runs the test for threads with the thread sanitizer.
 
 ## Seed
 

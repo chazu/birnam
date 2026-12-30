@@ -270,18 +270,17 @@ LiveSystem machineCodeAfter: anInteger
 
   static bn_code hot(oop flat, size_t position)
   {
-    static int isBusy= 0;
+    static char isBusy= 0;
     struct bn_context *context= bn_context();
     struct bn_handler *handlers= context->handlers;
     oop answer= 0;
-    if (isBusy || bn_stackLeft() < 1 << 18) return 0;
-    isBusy= 1;
+    if (bn_stackLeft() < 1 << 18 || __atomic_test_and_set(&isBusy, __ATOMIC_ACQUIRE)) return 0;
     context->handlers= 0;
     bn_hold();
     answer= bn.send1(bn_intern("_codeAt:"), ((struct bn_flat *)flat)->owner, bn_integer((int64_t)position));
     bn_release();
     context->handlers= handlers;
-    isBusy= 0;
+    __atomic_clear(&isBusy, __ATOMIC_RELEASE);
     return bn_isInteger(answer) ? (bn_code)(intptr_t)bn_integerValue(answer) : 0;
   }
 }

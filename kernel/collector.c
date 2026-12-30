@@ -2,6 +2,9 @@
 
 #include "bn.h"
 
+#include <pthread.h>
+
+#define GC_THREADS
 #include <gc.h>
 #include <gc_mark.h>
 
@@ -45,6 +48,12 @@ static void whenFree(void *memory, void (*action)(void *data), void *data)
 
 static int stackKind= 0;
 
+/* When its list of work is full, the collector looks at all marked objects
+ * again.  For objects of 16, 32 and 64 bytes it then does not use the function
+ * markStack().  So a struct bn_stack must be larger. */
+
+enum { stackObject= 72 };
+
 static struct GC_ms_entry *markStack(GC_word *memory, struct GC_ms_entry *top, struct GC_ms_entry *limit, GC_word unused)
 {
   struct bn_stack *stack= (struct bn_stack *)memory;
@@ -58,7 +67,7 @@ static struct GC_ms_entry *markStack(GC_word *memory, struct GC_ms_entry *top, s
 static struct bn_stack *newStack(void)
 {
   if (!stackKind) stackKind= (int)GC_new_kind(GC_new_free_list(), GC_MAKE_PROC(GC_new_proc(markStack), 0), 0, 1);
-  return GC_generic_malloc(sizeof(struct bn_stack), stackKind);
+  return GC_generic_malloc(stackObject, stackKind);
 }
 
 /* The collector knows for each thread where its stack begins.  Between the
@@ -80,6 +89,16 @@ static void switches(struct bn_stack *to)
 
 static void switched(void)		{ GC_enable(); }
 
+/* The collector must know each thread that uses objects. */
+
+static int thread(void *(*function)(void *), void *argument)
+{
+  pthread_t new;
+  int error= GC_pthread_create(&new, 0, function, argument);
+  if (!error) GC_pthread_detach(new);
+  return error;
+}
+
 void bn_useCollector(void)
 {
   GC_set_all_interior_pointers(1);	/* an oop is one word past the start of its block */
@@ -90,4 +109,5 @@ void bn_useCollector(void)
   bn.stack= newStack;
   bn.switches= switches;
   bn.switched= switched;
+  bn.thread= thread;
 }

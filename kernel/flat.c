@@ -54,9 +54,17 @@ const char *bn_operations[]=
 
 static oop flatVtable;
 
+
 static struct bn_vector *asVector(oop object)	{ return (struct bn_vector *)object; }
 static struct bn_block *asBlock(oop object)	{ return (struct bn_block *)object; }
 static struct bn_flat *asFlat(oop object)	{ return (struct bn_flat *)object; }
+
+/* Several threads can run one function.  A count can then be too small, which
+ * does no harm. */
+
+static inline uint32_t heatOf(struct bn_flat *flat)		{ return __atomic_load_n(&flat->heat, __ATOMIC_RELAXED); }
+static inline void setHeat(struct bn_flat *flat, uint32_t heat)	{ __atomic_store_n(&flat->heat, heat, __ATOMIC_RELAXED); }
+static inline bn_code codeOf(struct bn_flat *flat)		{ return BN_READ(&flat->code); }
 
 static oop state(struct bn_flat *flat, oop *l, uint32_t distance)
 {
@@ -84,9 +92,10 @@ static oop callMethod(bn_code code, oop closure, oop r, uint32_t count, const oo
 
 static void fillSite(struct bn_site *site, oop selector, oop vtable, uint32_t count)
 {
-  struct bn_entry *old= site->entry;
+  struct bn_entry *old= BN_READ(&site->entry);
   bn_fill(&site->entry, selector, vtable, (int)count);
-  if (old && old->vtable && old->vtable != vtable) ++site->changes;
+  if (old && BN_READ(&old->vtable) && BN_READ(&old->vtable) != vtable)
+    __atomic_store_n(&site->changes, __atomic_load_n(&site->changes, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
 }
 
 /* A normal send, or one that starts its search at a vtable (from is not 0).
@@ -105,8 +114,8 @@ static oop send(struct bn_site *site, oop selector, oop from, oop receiver, uint
   if (site)
     {
       oop vtable= from ? from : bn_vtable(receiver);
-      struct bn_entry *entry= site->entry;
-      if (entry && vtable && entry->vtable == vtable) return callMethod(entry->method, entry->closure, receiver, count, a);
+      struct bn_entry *entry= BN_READ(&site->entry);
+      if (entry && vtable && BN_READ(&entry->vtable) == vtable) return callMethod(entry->method, entry->closure, receiver, count, a);
       fillSite(site, selector, vtable, count);
     }
   if (from)
@@ -132,30 +141,35 @@ static oop send(struct bn_site *site, oop selector, oop from, oop receiver, uint
 
 /* The site of the operation whose operands are at w */
 
-#define SITE	(flat->sites ? flat->sites + (w - words) : 0)
-#define PLACE	((struct bn_place **)&flat->sites[w - words].entry)
+#define SITES	BN_READ(&flat->sites)
+#define SITE	(SITES ? SITES + (w - words) : 0)
+#define PLACE	((struct bn_place **)&SITES[w - words].entry)
 
 /* A function that runs a second time gets sites. */
 
 static inline void warm(struct bn_flat *flat)
 {
-  if (++flat->heat == 2 && !flat->sites)
+  setHeat(flat, heatOf(flat) + 1);
+  if (heatOf(flat) >= 2 && !SITES)
     {
       struct bn_place **place= 0;
-      flat->sites= bn_pointers(flat->size * sizeof(*flat->sites));
+      struct bn_site *sites= bn_pointers(flat->size * sizeof(*sites));
       for (size_t i= 0;  i < flat->size;  ++i)
 	{
-	  place= (struct bn_place **)&flat->sites[i].entry;
+	  place= (struct bn_place **)&sites[i].entry;
 	  *place= &bn_noPlace;		/* also right for an entry: the vtable is the first word of both */
 	}
+      __atomic_store_n(&flat->sites, sites, __ATOMIC_RELEASE);
     }
 }
 
 static bn_code askForCode(struct bn_flat *flat, oop code, size_t position)
 {
-  flat->heat= 0;
+  setHeat(flat, 0);
   return bn.hot(code, position);
 }
+
+static oop s_slotAt_, s_slotAt_put_, blockVtable;
 
 oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_t position)
 {
@@ -163,12 +177,6 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
   const uint32_t *words= flat->words, *w= words + position - 1;
   const uint32_t *end= words + flat->size;
   oop *k= asVector(flat->literals)->elements - 1;
-  static oop s_slotAt_= 0, s_slotAt_put_= 0;
-  if (!s_slotAt_)
-    {
-      s_slotAt_put_= bn_intern("_slotAt:put:");
-      s_slotAt_= bn_intern("_slotAt:");
-    }
   while (w < end)
     {
       enum operation operation= (enum operation)*w++;
@@ -181,14 +189,14 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
 	case op_state:		l[w[0]]= asVector(state(flat, l, w[1]))->elements[w[2]];	w += 3;  break;
 	case op_setState:	asVector(state(flat, l, w[0]))->elements[w[1]]= l[w[2]];	w += 3;  break;
 	case op_slot:
-	  if (flat->sites)
+	  if (SITES)
 	    l[w[0]]= bn_slot(PLACE, s_slotAt_, l[w[1]], k[w[2]]);
 	  else
 	    l[w[0]]= bn.send1(s_slotAt_, l[w[1]], k[w[2]]);
 	  w += 3;
 	  break;
 	case op_setSlot:
-	  if (flat->sites)
+	  if (SITES)
 	    l[w[0]]= bn_setSlot(PLACE, s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);
 	  else
 	    l[w[0]]= bn.send2(s_slotAt_put_, l[w[1]], k[w[2]], l[w[3]]);
@@ -221,7 +229,7 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
 	case op_check:
 	  bn_check();
 	  warm(flat);
-	  if (bn.hot && flat->heat >= bn.heat)
+	  if (bn.hot && heatOf(flat) >= bn.heat)
 	    {
 	      bn_code loop= askForCode(flat, code, (size_t)(w - words) + 1);
 	      if (loop) return ((oop (*)(oop *, struct bn_frame *, struct bn_home *))loop)(l, frame, home);
@@ -291,17 +299,16 @@ static const struct bn_function run[10];
 static void tellClosure(oop closure)
 {
   struct bn_flat *flat= asFlat(((struct bn_closure *)closure)->data);
-  static oop blockVtable= 0;
-  if (((struct bn_closure *)closure)->method == flat->code) return;
-  if (!blockVtable) blockVtable= bn_vtable(bn_import("_block"));
-  ((struct bn_closure *)closure)->method= flat->code;
+  bn_code code= codeOf(flat);
+  if (__atomic_load_n(&((struct bn_closure *)closure)->method, __ATOMIC_RELAXED) == code) return;
+  __atomic_store_n(&((struct bn_closure *)closure)->method, code, __ATOMIC_RELEASE);
   if (!bn_isKindOf(closure, blockVtable)) bn_flushEntries(bn_intern(flat->info.name));
 }
 
 static oop runNewCode(oop closure, oop self, int count, const oop *a)
 {
   tellClosure(closure);
-  return callMethod(((struct bn_closure *)closure)->method, closure, self, (uint32_t)count, a);
+  return callMethod(BN_READ(&((struct bn_closure *)closure)->method), closure, self, (uint32_t)count, a);
 }
 
 static oop interpret(oop closure, oop self, int count, const oop *arguments)
@@ -311,8 +318,8 @@ static oop interpret(oop closure, oop self, int count, const oop *arguments)
   struct bn_frame frame;
   oop l[flat->locations];
   warm(flat);
-  if (flat->code == run[count].code && bn.hot && flat->heat >= bn.heat) askForCode(flat, code, 0);
-  if (flat->code != run[count].code) return runNewCode(closure, self, count, arguments);
+  if (codeOf(flat) == run[count].code && bn.hot && heatOf(flat) >= bn.heat) askForCode(flat, code, 0);
+  if (codeOf(flat) != run[count].code) return runNewCode(closure, self, count, arguments);
   l[0]= closure;
   l[1]= self;
   for (int i= 0;  i < count;  ++i) l[i + 2]= arguments[i];
@@ -356,23 +363,23 @@ static const struct bn_function run[10]=
   NAME(run0), NAME(run1), NAME(run2), NAME(run3), NAME(run4), NAME(run5), NAME(run6), NAME(run7), NAME(run8), { 0 }
 };
 
-bn_code bn_interpreter(int arity)
+bn_code bn_interpreter(int arity)	{ return run[arity < 0 ? 1 : arity].code; }
+
+/* The prototype _flat exists before this. */
+
+void bn_initFlat(void)
 {
-  static int isNamed= 0;
-  if (!isNamed) bn_nameFunctions("kernel", run);
-  isNamed= 1;
-  return run[arity < 0 ? 1 : arity].code;
+  s_slotAt_put_= bn_intern("_slotAt:put:");
+  s_slotAt_= bn_intern("_slotAt:");
+  blockVtable= bn_vtable(bn_import("_block"));
+  flatVtable= bn_vtable(bn_import("_flat"));
+  bn_nameFunctions("kernel", run);
 }
 
 oop bn_flat(const struct bn_flat *flat)
 {
   oop code= 0;
   if (flat->arity > 8) return bn_fail("wrongArgumentCount", "a function has at most 8 parameters", bn_nil, bn_nil);
-  if (!flatVtable)
-    {
-      flatVtable= bn_vtable(bn_import("_flat"));
-      if (!flatVtable) return bn_nil;
-    }
   code= bn_alloc(flatVtable, sizeof(*flat));
   *asFlat(code)= *flat;
   if (!asFlat(code)->code) asFlat(code)->code= bn_interpreter(flat->arity);
@@ -394,27 +401,34 @@ oop bn_flatClosure(oop code)
 
 static struct assumption { oop selector;  struct bn_version *version;  uintptr_t serial; } *assumptions= 0;
 static size_t assumptionCount= 0, assumptionSize= 0;
+static uintptr_t changes= 0;			/* the number of calls of bn_dropVersions() */
 
 static void forget(void *serial)
 {
   size_t count= 0;
+  bn_lock();
   for (size_t i= 0;  i < assumptionCount;  ++i)
     if (assumptions[i].serial != (uintptr_t)serial) assumptions[count++]= assumptions[i];
   assumptionCount= count;
+  bn_unlock();
 }
 
 oop bn_version(oop flat)
 {
   static uintptr_t serial= 0;
   oop version= bn_alloc(bn_vtable(bn_import("_object")), sizeof(struct bn_version));
-  *(struct bn_version *)version= (struct bn_version){ 1, flat, 0, ++serial };
+  bn_lock();
+  *(struct bn_version *)version= (struct bn_version){ 1, flat, 0, ++serial, changes };
   if (bn.whenFree) bn.whenFree(version, forget, (void *)serial);
+  bn_unlock();
   return version;
 }
 
 void bn_assume(oop object, oop selector)
 {
   struct bn_version *version= (struct bn_version *)object;
+  bn_lock();
+  if (version->changes != changes) version->valid= 0;	/* the compiler can have seen an old method */
   if (assumptionCount == assumptionSize)
     {
       assumptionSize= assumptionSize * 2 + 64;
@@ -422,25 +436,35 @@ void bn_assume(oop object, oop selector)
       if (!assumptions) abort();
     }
   assumptions[assumptionCount++]= (struct assumption){ selector, version, version->serial };
+  bn_unlock();
 }
 
 static void drop(struct bn_version *version)
 {
   struct bn_flat *flat= asFlat(version->flat);
   version->valid= 0;
-  if (flat->code != version->code) return;
-  flat->code= bn_interpreter(flat->arity);
-  flat->heat= 0;
+  if (codeOf(flat) != version->code) return;
+  __atomic_store_n(&flat->code, bn_interpreter(flat->arity), __ATOMIC_RELEASE);
+  setHeat(flat, 0);
 }
 
 void bn_dropVersions(oop selector)
 {
   size_t count= 0;
+  int isUsed= 0;
+  bn_lock();
+  ++changes;
   for (size_t i= 0;  i < assumptionCount;  ++i)
-    if (!selector || assumptions[i].selector == selector) drop(assumptions[i].version);
+    if (!selector || assumptions[i].selector == selector)
+      {
+	drop(assumptions[i].version);
+	isUsed= 1;
+      }
+  if (isUsed && bn_isParallel) bn_pauseAll();	/* a loop on another thread leaves its old code only then */
   for (size_t i= 0;  i < assumptionCount;  ++i)
     if (assumptions[i].version->valid) assumptions[count++]= assumptions[i];
   assumptionCount= count;
+  bn_unlock();
 }
 
 enum { maximumWrong= 4, levelSize= 5 };
@@ -485,7 +509,7 @@ oop bn_exit(oop exit, oop *outer, oop *inner, int64_t *numbers, struct bn_frame 
   if (e[1] != bn_nil)
     countWrong(e, asFlat(each[last * levelSize]), N(each[last * levelSize + 2]));
   else if (((struct bn_version *)e[0])->valid)	/* there is a request: come back soon */
-    asFlat(each[0])->heat= bn.heat;
+    setHeat(asFlat(each[0]), bn.heat);
   for (;  last;  --last)
     {
       oop *level= each + last * levelSize, answer= bn_run(level[0], LOCATION(N(level[1])), frames + last - 1, 0, N(level[2]));
@@ -496,7 +520,7 @@ oop bn_exit(oop exit, oop *outer, oop *inner, int64_t *numbers, struct bn_frame 
     {
       struct bn_flat *flat= asFlat(each[0]);
       warm(flat);
-      if (flat->code == bn_interpreter(flat->arity) && bn.hot && flat->heat >= bn.heat) askForCode(flat, each[0], 0);
+      if (codeOf(flat) == bn_interpreter(flat->arity) && bn.hot && heatOf(flat) >= bn.heat) askForCode(flat, each[0], 0);
       tellClosure(outer[0]);
     }
   return bn_run(each[0], outer, frame, home, N(each[2]));

@@ -1,0 +1,14 @@
+threads: 4
+fib: #(610 987 1597 2584 4181 6765 10946 17711)
+lock: 16000
+squares: 2668667000
+row: 5000
+select: 45195150
+objects: #(5030000 5030000 5030000 5030000 5030000 5030000)
+changes: #(8 8 8)
+wrong: 0
+generators: #(20100 40200 60300 80400 100500 120600)
+sleep: OrderedCollection(100 200 300)
+error: an error: doesNotUnderstand: no method for this selector
+an error: deadlock: all processes wait
+exit 0

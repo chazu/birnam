@@ -2114,8 +2114,14 @@ FlatCode assume: selector for: version	{ bn_assume(v_version, v_selector); }
 
 FlatCode setCode: address in: aFlat version: version
 {
-  asFlat(v_aFlat)->code= (bn_code)(intptr_t)bn_integerValue(v_address);
-  if (v_version != bn_nil) ((struct bn_version *)v_version)->code= asFlat(v_aFlat)->code;
+  bn_code code= (bn_code)(intptr_t)bn_integerValue(v_address);
+  bn_lock();
+  if (v_version == bn_nil || ((struct bn_version *)v_version)->valid)
+    {
+      if (v_version != bn_nil) ((struct bn_version *)v_version)->code= code;
+      __atomic_store_n(&asFlat(v_aFlat)->code, code, __ATOMIC_RELEASE);
+    }
+  bn_unlock();
   return v_address;
 }
 

@@ -25,7 +25,7 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Optimizer with deoptimization, and a record of assumptions for it
    - [x] Run new methods in the interpreter, and make machine code only for those that run often
    - [x] Coroutines, processes and channels on one thread
-   - [ ] Processes on several threads
+   - [x] Processes on several threads
    - [ ] A kernel in birnam
 
 ## Use from the git history

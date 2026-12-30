@@ -374,7 +374,6 @@ void bn_initImages(void)
     };
   if (s_object_) return;
   bn_nameFunctions("kernel", names);
-  bn_interpreter(0);
   bn_initMemory();
   s_object_=		  bn_intern("object:");
   s_integer_=		  bn_intern("integer:");

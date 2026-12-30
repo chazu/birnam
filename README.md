@@ -56,6 +56,11 @@ Processes are cheap, and channels connect them:
     > [ 1 to: 5 do: [:i | c send: i * i].  c close ] fork
     > c do: [:x | x println]
 
+`Processes threads: 4` lets four of them run at the same time. Processes that change the same object use a `Lock`:
+
+    > lock := Lock new
+    > lock do: [ total := total + 1 ]
+
 An image keeps the state of the system in a shared library:
 
     > { import: Image }

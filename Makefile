@@ -1,5 +1,6 @@
 # make		the kernel, the library and the birnam command, in build/
 # make test	all tests.  Its parts: make test-compilers, test-live, test-optimizer, test-images
+# make test-races	several threads with the thread sanitizer of the C compiler.  make test does not run it
 # make run FILE=x.st
 # make live	the prompt
 # make bench	times of some small programs
@@ -27,7 +28,7 @@ SELF	= Object OrderedCollection Parser SendNode CCodeGenerator JoltInstruction F
 LEAVE	= language errors stop library numbers
 LAST	= 20
 # the tests that run beside another process
-PAUSE	= $(LEAVE) guesses
+PAUSE	= $(LEAVE) guesses generators
 # the programs that work as an image: jolt keeps an address of machine code
 IMAGES	= $(filter-out jolt,$(TESTS))
 # groups of random programs for the optimizer
@@ -49,6 +50,14 @@ test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self int
 test-optimizer : $(TESTS:%=optimize-%) optimize-guesses $(RANDOM:%=optimize-random-%) optimize-self
 
 test-images : $(IMAGES:%=image-%) image-objects image-self
+
+# The machine code of the live compiler and the libraries do not tell the sanitizer what they do.
+
+test-races : all build/tests/threads.so
+	$(MAKE) -C kernel all SAN=thread
+	@for mode in threads "live $(PATHS) -n tests/threads.st" "live $(PATHS) -m 20 tests/threads.st"; do \
+	  TSAN_OPTIONS=report_mutex_bugs=0 BIRNAM_PATH=build/lib:build/tests build/kernel-thread/birnam $$mode > build/races.out 2>&1 \
+	    || { grep -A12 "^WARNING" build/races.out | head -40; exit 1; }; echo "no races: $$mode"; done
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -144,7 +153,7 @@ $(TESTS:%=optimize-%) : optimize-% : all
 $(PAUSE:%=pause-%) : pause-% : all
 	@mkdir -p build/live
 	@for mode in -n "-m 2" "-m 20"; do \
-	  $(LIVE) -e $$mode tests/live/pause.st $(or $(wildcard tests/$*.st),tests/optimizer/$*.st) > build/live/$*.pause 2>&1; echo "exit $$?" >> build/live/$*.pause; \
+	  $(LIVE) -e $$mode tests/live/pause.st $(or $(wildcard tests/$*.st tests/live/$*.st),tests/optimizer/$*.st) > build/live/$*.pause 2>&1; echo "exit $$?" >> build/live/$*.pause; \
 	  diff $(or $(wildcard tests/live/$*.out),$(wildcard tests/$*.out),tests/optimizer/$*.out) build/live/$*.pause || exit 1; done; echo "live: $* while the processes change"
 
 # Guesses that become wrong, random programs, and the compiler.

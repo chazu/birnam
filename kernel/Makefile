@@ -9,7 +9,7 @@ BUILD	= ../build/kernel$(if $(SAN),-$(subst $(COMMA),-,$(SAN)))
 GC	= ../third_party/gc-8.2.12
 CFLAGS	= -std=gnu11 -O2 -g -Wall -Wextra -pedantic -Werror -Wno-unused-parameter \
 	  $(if $(SAN),-fsanitize=$(SAN) -fno-sanitize-recover=all)
-GCFLAGS	= -O2 -w -I$(GC)/include -DALL_INTERIOR_POINTERS -DGC_BUILTIN_ATOMIC -DNO_EXECUTE_PERMISSION -DGC_THREADS
+GCFLAGS	= -O2 -w -I$(GC)/include -DALL_INTERIOR_POINTERS -DGC_BUILTIN_ATOMIC -DNO_EXECUTE_PERMISSION -DGC_THREADS -DTHREAD_LOCAL_ALLOC
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 LIBS	= $(if $(filter Darwin,$(OS)),,-rdynamic -ldl -lpthread)
 OBJECTS	= bn.o object.o values.o flat.o alien.o code.o image.o coroutine.o header.o $(if $(SAN),,collector.o gc.o)

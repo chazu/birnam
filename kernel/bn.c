@@ -28,6 +28,10 @@ static struct bn_closure  *asClosure (oop object)	{ return (struct bn_closure  *
 static struct bn_vector	  *asVector  (oop object)	{ return (struct bn_vector   *)object; }
 static struct bn_vtable	  *asVtable  (oop object)	{ return (struct bn_vtable   *)object; }
 
+/* The method changes when a function gets machine code. */
+
+static inline bn_code methodOf(oop closure)		{ return BN_READ(&asClosure(closure)->method); }
+
 static void setVtable(oop object, oop vtable)		{ ((oop *)object)[-1]= vtable; }
 
 oop bn_vtable(oop object)				{ return object ? ((oop *)object)[-1] : 0; }
@@ -42,6 +46,33 @@ static int isBelow(oop vtable, oop family)
 int bn_isKindOf(oop object, oop family)			{ return isBelow(bn_vtable(object), family); }
 
 const char *bn_name(oop selector)			{ return asSelector(selector)->elements; }
+
+/* ---- threads ---- */
+
+int bn_isParallel= 0;
+
+static pthread_mutex_t kernelLock;
+static pthread_once_t lockOnce= PTHREAD_ONCE_INIT;
+
+static void makeLock(void)
+{
+  pthread_mutexattr_t attributes;
+  pthread_mutexattr_init(&attributes);
+  pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&kernelLock, &attributes);
+  pthread_mutexattr_destroy(&attributes);
+}
+
+void bn_lock(void)
+{
+  if (!bn_isParallel) return;
+  pthread_once(&lockOnce, makeLock);
+  pthread_mutex_lock(&kernelLock);
+}
+
+void bn_unlock(void)		{ if (bn_isParallel) pthread_mutex_unlock(&kernelLock); }
+
+static oop unlocked(oop value)	{ bn_unlock();  return value; }
 
 /* ---- the state of one computation ---- */
 
@@ -391,51 +422,64 @@ static void removeAt(oop table, oop *assoc)
 
 oop bn_intern(const char *string)
 {
-  oop *selectors= asVector(asVtable(selectorTable)->bindings)->elements;
-  size_t low= 0, high= asVtable(selectorTable)->tally;
-  oop selector= 0;
+  oop *selectors= 0, selector= 0;
+  size_t low= 0, high= 0;
+  bn_lock();
+  selectors= asVector(asVtable(selectorTable)->bindings)->elements;
+  high= asVtable(selectorTable)->tally;
   while (low < high)
     {
       size_t mid= (low + high) / 2;
       int order= strcmp(bn_name(selectors[mid]), string);
-      if (!order) return selectors[mid];
+      if (!order) return unlocked(selectors[mid]);
       if (order < 0) low= mid + 1;  else high= mid;
     }
   selector= newSelector(string);
   insert(selectorTable, low, selector);
-  return selector;
+  return unlocked(selector);
 }
 
 oop bn_define(const char *name, oop value)
 {
-  oop key= bn_intern(name), *assoc= findKey(globalTable, key);
+  oop key= bn_intern(name), *assoc= 0;
+  bn_lock();
+  assoc= findKey(globalTable, key);
   if (assoc)
     asAssoc(*assoc)->value= value;
   else
     insert(globalTable, asVtable(globalTable)->tally, newAssoc(key, value));
-  return value;
+  return unlocked(value);
 }
 
 oop bn_export(const char *name, oop value)
 {
+  bn_lock();
   bn_define(name, value);
   asAssoc(*findKey(globalTable, bn_intern(name)))->origin= value;
-  return value;
+  return unlocked(value);
 }
 
-oop bn_import(const char *name)
+static oop findIn(oop table, oop key)			/* the assoc, or 0 */
 {
-  oop key= bn_intern(name), *assoc= findKey(globalTable, key);
-  return assoc ? asAssoc(*assoc)->value : bn_fail("undefinedName", "no value has this name", key, bn_nil);
+  oop *assoc= 0;
+  bn_lock();
+  assoc= findKey(table, key);
+  return unlocked(assoc ? *assoc : 0);
 }
 
 oop bn_global(const char *name)
 {
-  oop key= bn_intern(name), *assoc= findKey(globalTable, key);
-  return assoc ? *assoc : bn_fail("undefinedName", "no value has this name", key, bn_nil);
+  oop key= bn_intern(name), assoc= findIn(globalTable, key);
+  return assoc ? assoc : bn_fail("undefinedName", "no value has this name", key, bn_nil);
 }
 
-int bn_isDefined(const char *name)	{ return findKey(globalTable, bn_intern(name)) != 0; }
+oop bn_import(const char *name)
+{
+  oop key= bn_intern(name), assoc= findIn(globalTable, key);
+  return assoc ? asAssoc(assoc)->value : bn_fail("undefinedName", "no value has this name", key, bn_nil);
+}
+
+int bn_isDefined(const char *name)	{ return findIn(globalTable, bn_intern(name)) != 0; }
 
 oop bn_declare(const char *name)
 {
@@ -443,7 +487,7 @@ oop bn_declare(const char *name)
   return bn_global(name);
 }
 
-const char *bn_familyName(oop object)
+static const char *familyName(oop object)
 {
   struct bn_vtable *table= asVtable(globalTable);
   for (oop vtable= bn_vtable(object);  vtable && vtable != bn_nil;  vtable= asVtable(vtable)->delegate)
@@ -459,6 +503,15 @@ const char *bn_familyName(oop object)
       if (found) return found;
     }
   return "?";
+}
+
+const char *bn_familyName(oop object)
+{
+  const char *name= 0;
+  bn_lock();
+  name= familyName(object);
+  bn_unlock();
+  return name;
 }
 
 /* ---- lookup ---- */
@@ -479,12 +532,9 @@ static struct set *cacheSet(oop vtable, oop selector)
 static struct bn_entry *cached(oop vtable, oop selector)	/* or 0 */
 {
   struct set *set= cacheSet(vtable, selector);
-  struct bn_entry *first= set->first, *second= set->second;
-  if (first && first->vtable == vtable && first->selector == selector) return first;
-  if (!second || second->vtable != vtable || second->selector != selector) return 0;
-  set->first= second;
-  set->second= first;
-  return second;
+  struct bn_entry *first= __atomic_load_n(&set->first, __ATOMIC_ACQUIRE), *second= __atomic_load_n(&set->second, __ATOMIC_ACQUIRE);
+  if (first && BN_READ(&first->vtable) == vtable && first->selector == selector) return first;
+  return second && BN_READ(&second->vtable) == vtable && second->selector == selector ? second : 0;
 }
 
 static void discard(struct bn_entry **place)
@@ -493,35 +543,39 @@ static void discard(struct bn_entry **place)
   if (!entry) return;
   __atomic_store_n(&entry->vtable, 0, __ATOMIC_RELEASE);
   --*presence(entry->selector);
-  *place= 0;
+  __atomic_store_n(place, 0, __ATOMIC_RELEASE);
 }
 
 static void remember(oop vtable, oop selector, oop closure)
 {
   struct set *set= cacheSet(vtable, selector);
   struct bn_entry *entry= bn_pointers(sizeof(*entry));
-  *entry= (struct bn_entry){ vtable, selector, closure, asClosure(closure)->method, asClosure(closure)->arity };
+  *entry= (struct bn_entry){ vtable, selector, closure, methodOf(closure), asClosure(closure)->arity };
   discard(&set->second);
-  set->second= set->first;
-  set->first= entry;
+  __atomic_store_n(&set->second, set->first, __ATOMIC_RELEASE);
+  __atomic_store_n(&set->first, entry, __ATOMIC_RELEASE);
   ++*presence(selector);
 }
 
 void bn_flushEntries(oop selector)
 {
+  bn_lock();
   if (!selector || *presence(selector))
     for (size_t i= 0;  i < cacheSize;  ++i)
       {
 	if (cache[i].first && (!selector || cache[i].first->selector == selector)) discard(&cache[i].first);
 	if (cache[i].second && (!selector || cache[i].second->selector == selector)) discard(&cache[i].second);
       }
+  bn_unlock();
 }
 
 void bn_flush(oop selector)
 {
+  bn_lock();
   bn_flushEntries(selector);
   bn_dropVersions(selector);
   if (bn.flushed) bn.flushed(selector);
+  bn_unlock();
 }
 
 static int isStandard(void);
@@ -529,12 +583,12 @@ static int isStandard(void);
 void bn_fill(struct bn_entry **site, oop selector, oop vtable, int count)
 {
   struct bn_entry *entry= vtable && isStandard() ? cached(vtable, selector) : 0;
-  *site= entry && entry->arity == count ? entry : &bn_noEntry;
+  __atomic_store_n(site, entry && entry->arity == count ? entry : &bn_noEntry, __ATOMIC_RELEASE);
 }
 
 void bn_fillPlace(struct bn_place **site, oop object, oop name)
 {
-  *site= object && bn.place && isStandard() ? bn.place(object, name) : &bn_noPlace;
+  __atomic_store_n(site, object && bn.place && isStandard() ? bn.place(object, name) : &bn_noPlace, __ATOMIC_RELEASE);
 }
 
 static oop search(oop vtable, oop selector)		/* a _closure or nil */
@@ -547,7 +601,11 @@ static oop search(oop vtable, oop selector)		/* a _closure or nil */
   return bn_nil;
 }
 
-static oop vtable__lookup_for_(oop closure, oop self, oop selector, oop receiver)	{ return search(self, selector); }
+static oop vtable__lookup_for_(oop closure, oop self, oop selector, oop receiver)	
+{
+  bn_lock();
+  return unlocked(search(self, selector));
+}
 
 /* A family can supply its own #lookup:for:.  Its answer can depend on the
  * receiver, or on anything else, so it does not go to the cache.  The search
@@ -560,13 +618,15 @@ static oop find(oop selector, oop vtable, oop receiver)	/* a _closure, nil, or a
   oop lookup= 0, found= 0;
   struct bn_entry *entry= cached(vtable, selector);
   if (entry) return entry->closure;
+  bn_lock();					/* no method can change between the search and the entry */
   lookup= search(bn_vtable(vtable), s_lookup_for_);
   if (lookup == defaultLookup)
     {
       found= search(vtable, selector);
       if (bn_isKindOf(found, closureVtable)) remember(vtable, selector, found);
-      return found;
+      return unlocked(found);
     }
+  bn_unlock();
   if (lookup == bn_nil) return bn_nil;		/* vtable is nil: the end of the chain */
   found= bn_call2(lookup, vtable, selector, receiver);
   if (found == bn_nil || bn_isError(found) || bn_isKindOf(found, closureVtable)) return found;
@@ -575,8 +635,10 @@ static oop find(oop selector, oop vtable, oop receiver)	/* a _closure, nil, or a
 
 oop bn_lookup(oop vtable, oop selector)
 {
-  if (!isStandard() || search(bn_vtable(vtable), s_lookup_for_) != defaultLookup) return bn_nil;
-  return search(vtable, selector);
+  oop found= bn_nil;
+  bn_lock();
+  if (isStandard() && search(bn_vtable(vtable), s_lookup_for_) == defaultLookup) found= search(vtable, selector);
+  return unlocked(found);
 }
 
 /* #doesNotUnderstand: answers a closure to call in place of the missing
@@ -624,60 +686,60 @@ static oop collect(oop closure, oop self, size_t count, const oop *arguments)
 {
   if (asClosure(closure)->arity != collects)
     return bn_fail("wrongArgumentCount", "the method has a different number of parameters", bn_nil, self);
-  return ((bn_method1)asClosure(closure)->method)(closure, self, bn_vector(count, arguments));
+  return ((bn_method1)methodOf(closure))(closure, self, bn_vector(count, arguments));
 }
 
 oop bn_call0(oop closure, oop self)
 {
-  if (asClosure(closure)->arity == 0) return ((bn_method0)asClosure(closure)->method)(closure, self);
+  if (asClosure(closure)->arity == 0) return ((bn_method0)methodOf(closure))(closure, self);
   return collect(closure, self, 0, 0);
 }
 
 oop bn_call1(oop closure, oop self, oop a)
 {
-  if (asClosure(closure)->arity == 1) return ((bn_method1)asClosure(closure)->method)(closure, self, a);
+  if (asClosure(closure)->arity == 1) return ((bn_method1)methodOf(closure))(closure, self, a);
   return collect(closure, self, 1, (oop[]){ a });
 }
 
 oop bn_call2(oop closure, oop self, oop a, oop b)
 {
-  if (asClosure(closure)->arity == 2) return ((bn_method2)asClosure(closure)->method)(closure, self, a, b);
+  if (asClosure(closure)->arity == 2) return ((bn_method2)methodOf(closure))(closure, self, a, b);
   return collect(closure, self, 2, (oop[]){ a, b });
 }
 
 oop bn_call3(oop closure, oop self, oop a, oop b, oop c)
 {
-  if (asClosure(closure)->arity == 3) return ((bn_method3)asClosure(closure)->method)(closure, self, a, b, c);
+  if (asClosure(closure)->arity == 3) return ((bn_method3)methodOf(closure))(closure, self, a, b, c);
   return collect(closure, self, 3, (oop[]){ a, b, c });
 }
 
 oop bn_call4(oop closure, oop self, oop a, oop b, oop c, oop d)
 {
-  if (asClosure(closure)->arity == 4) return ((bn_method4)asClosure(closure)->method)(closure, self, a, b, c, d);
+  if (asClosure(closure)->arity == 4) return ((bn_method4)methodOf(closure))(closure, self, a, b, c, d);
   return collect(closure, self, 4, (oop[]){ a, b, c, d });
 }
 
 oop bn_call5(oop closure, oop self, oop a, oop b, oop c, oop d, oop e)
 {
-  if (asClosure(closure)->arity == 5) return ((bn_method5)asClosure(closure)->method)(closure, self, a, b, c, d, e);
+  if (asClosure(closure)->arity == 5) return ((bn_method5)methodOf(closure))(closure, self, a, b, c, d, e);
   return collect(closure, self, 5, (oop[]){ a, b, c, d, e });
 }
 
 oop bn_call6(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f)
 {
-  if (asClosure(closure)->arity == 6) return ((bn_method6)asClosure(closure)->method)(closure, self, a, b, c, d, e, f);
+  if (asClosure(closure)->arity == 6) return ((bn_method6)methodOf(closure))(closure, self, a, b, c, d, e, f);
   return collect(closure, self, 6, (oop[]){ a, b, c, d, e, f });
 }
 
 oop bn_call7(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g)
 {
-  if (asClosure(closure)->arity == 7) return ((bn_method7)asClosure(closure)->method)(closure, self, a, b, c, d, e, f, g);
+  if (asClosure(closure)->arity == 7) return ((bn_method7)methodOf(closure))(closure, self, a, b, c, d, e, f, g);
   return collect(closure, self, 7, (oop[]){ a, b, c, d, e, f, g });
 }
 
 oop bn_call8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h)
 {
-  if (asClosure(closure)->arity == 8) return ((bn_method8)asClosure(closure)->method)(closure, self, a, b, c, d, e, f, g, h);
+  if (asClosure(closure)->arity == 8) return ((bn_method8)methodOf(closure))(closure, self, a, b, c, d, e, f, g, h);
   return collect(closure, self, 8, (oop[]){ a, b, c, d, e, f, g, h });
 }
 
@@ -685,7 +747,7 @@ oop bn_apply(oop closure, oop self, oop arguments)
 {
   oop *v= 0;
   if (!bn_isKindOf(arguments, vectorVtable)) return wrongType("the arguments must be a _vector", arguments);
-  if (asClosure(closure)->arity == collects) return ((bn_method1)asClosure(closure)->method)(closure, self, arguments);
+  if (asClosure(closure)->arity == collects) return ((bn_method1)methodOf(closure))(closure, self, arguments);
   v= asVector(arguments)->elements;
   switch (asVector(arguments)->size)
     {
@@ -760,12 +822,14 @@ void bn_nameFunctions(const char *module, const struct bn_function *all)
 {
   struct functions *table= malloc(sizeof(*table)), **link= &functions;
   if (!table) stop("out of memory", "");
+  bn_lock();
   while (*link) link= &(*link)->next;
   *table= (struct functions){ strdup(module), all, 0 };
   *link= table;
   free(known);
   known= 0;
   knownCount= 0;
+  bn_unlock();
 }
 
 static int compareKnown(const void *a, const void *b)
@@ -774,7 +838,7 @@ static int compareKnown(const void *a, const void *b)
   return x < y ? -1 : x > y;
 }
 
-static const struct known *findFunction(bn_code code)
+static struct known findKnown(bn_code code)
 {
   size_t low= 0, high= 0;
   if (!known)
@@ -793,23 +857,28 @@ static const struct known *findFunction(bn_code code)
     {
       size_t middle= (low + high) / 2;
       uintptr_t here= (uintptr_t)known[middle].function->code;
-      if (here == (uintptr_t)code) return known + middle;
+      if (here == (uintptr_t)code) return known[middle];
       if (here < (uintptr_t)code) low= middle + 1; else high= middle;
     }
-  return 0;
+  return (struct known){ 0, 0 };
 }
 
-const struct bn_function *bn_functionFor(bn_code code)
+static struct known findFunction(bn_code code)
 {
-  const struct known *found= findFunction(code);
-  return found ? found->function : 0;
+  struct known found;
+  bn_lock();
+  found= findKnown(code);
+  bn_unlock();
+  return found;
 }
+
+const struct bn_function *bn_functionFor(bn_code code)	{ return findFunction(code).function; }
 
 const char *bn_functionName(bn_code code, const char **module)
 {
-  const struct known *found= findFunction(code);
-  if (found && module) *module= found->module;
-  return found ? found->function->name : 0;
+  struct known found= findFunction(code);
+  if (found.function && module) *module= found.module;
+  return found.function ? found.function->name : 0;
 }
 
 bn_code bn_functionNamed(const char *module, const char *name)
@@ -842,22 +911,26 @@ const char *bn_findModule(const char *name)
   return 0;
 }
 
-int bn_isProvided(const char *name)	{ return findKey(moduleTable, bn_intern(name)) != 0; }
+int bn_isProvided(const char *name)	{ return findIn(moduleTable, bn_intern(name)) != 0; }
 
 static void provide(const char *name, oop fromLibrary)
 {
-  oop *assoc= findKey(moduleTable, bn_intern(name));
+  oop key= bn_intern(name), *assoc= 0;
+  bn_lock();
+  assoc= findKey(moduleTable, key);
   if (assoc)
     asAssoc(*assoc)->value= fromLibrary;
   else
-    insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(bn_intern(name), fromLibrary));
+    insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(key, fromLibrary));
+  bn_unlock();
 }
 
 void bn_provide(const char *name)	{ provide(name, bn_false); }
 
 static oop elementsOf(oop table)
 {
-  return bn_vector(asVtable(table)->tally, asVector(asVtable(table)->bindings)->elements);
+  bn_lock();
+  return unlocked(bn_vector(asVtable(table)->tally, asVector(asVtable(table)->bindings)->elements));
 }
 
 oop bn_modules(int fromLibraries)
@@ -876,13 +949,14 @@ size_t bn_kernelNames(void)		{ return kernelNames ? kernelNames : asVtable(globa
 
 void bn_withdraw(const char *name)
 {
-  oop *assoc= findKey(moduleTable, bn_intern(name));
+  oop *assoc= 0;
+  bn_lock();
+  assoc= findKey(moduleTable, bn_intern(name));
   if (assoc) removeAt(moduleTable, assoc);
+  bn_unlock();
 }
 
-static const char *starting= 0;
-
-const char *bn_starting(void)		{ return starting; }
+const char *bn_starting(void)		{ return bn_context()->starting; }
 
 static oop start(const char *fileName, const char *name)
 {
@@ -901,15 +975,15 @@ static oop start(const char *fileName, const char *name)
 
 oop bn_load(const char *fileName)
 {
-  const char *name= strrchr(fileName, '/'), *outer= starting;
+  const char *name= strrchr(fileName, '/'), *outer= bn_starting();
   oop answer= 0;
   char *text= bn_bytes(strlen(fileName) + 1);
   strcpy(text, name ? name + 1 : fileName);
   text[strcspn(text, ".")]= 0;
   provide(text, bn_true);
-  starting= text;
+  bn_context()->starting= text;
   answer= start(fileName, text);
-  starting= outer;
+  bn_context()->starting= outer;
   if (bn_isError(answer)) bn_withdraw(text);
   return answer;
 }
@@ -953,12 +1027,14 @@ static oop vtable___delegated(oop closure, oop self)	{ return bn_delegated(self)
 
 static oop vtable___own(oop closure, oop self)
 {
+  bn_lock();
   if (asVtable(bn_vtable(self))->data != self)
     {
-      setVtable(self, bn_delegated(bn_vtable(self)));
-      asVtable(bn_vtable(self))->data= self;
+      oop vtable= bn_delegated(bn_vtable(self));
+      asVtable(vtable)->data= self;
+      setVtable(self, vtable);
     }
-  return self;
+  return unlocked(self);
 }
 
 static void changed(oop selector)			{ bn_flush(selector == s_lookup_for_ ? 0 : selector); }
@@ -969,9 +1045,10 @@ static oop vtable___delegate_(oop closure, oop self, oop delegate)
     return wrongType("_delegate: expects a _vtable or nil", delegate);
   for (oop each= delegate;  each != bn_nil;  each= asVtable(each)->delegate)
     if (each == self) return bn_fail("delegationCycle", "a vtable cannot delegate to itself", bn_nil, self);
+  bn_lock();
   asVtable(self)->delegate= delegate;
   bn_flush(0);
-  return self;
+  return unlocked(self);
 }
 
 static oop vtable__methodAt_put_(oop closure, oop self, oop selector, oop method)
@@ -979,19 +1056,22 @@ static oop vtable__methodAt_put_(oop closure, oop self, oop selector, oop method
   oop *assoc= 0;
   if (!bn_isKindOf(selector, selectorVtable)) return wrongType("methodAt:put: expects a _selector", selector);
   if (!bn_isKindOf(method, closureVtable)) return wrongType("methodAt:put: expects a _closure", method);
+  bn_lock();
   assoc= findKey(self, selector);
   if (assoc)
     asAssoc(*assoc)->value= method;
   else
     insert(self, asVtable(self)->tally, newAssoc(selector, method));
   changed(selector);
-  return method;
+  return unlocked(method);
 }
 
 static oop vtable___removeMethod_(oop closure, oop self, oop selector)
 {
-  oop *assoc= findKey(self, selector);
-  if (!assoc) return bn_fail("undefinedName", "this vtable has no method for the selector", selector, self);
+  oop *assoc= 0;
+  bn_lock();
+  assoc= findKey(self, selector);
+  if (!assoc) return bn_unlock(), bn_fail("undefinedName", "this vtable has no method for the selector", selector, self);
   if (asAssoc(*assoc)->origin)
     {
       oop removed= asVtable(self)->removed;
@@ -1003,7 +1083,7 @@ static oop vtable___removeMethod_(oop closure, oop self, oop selector)
     }
   removeAt(self, assoc);
   changed(selector);
-  return self;
+  return unlocked(self);
 }
 
 /* ---- start-up ---- */
@@ -1019,11 +1099,11 @@ static const struct bn_function names[]=
 
 #define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8
 
-struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static int isStandard(void)		/* if not, compiled code must remember nothing */
 {
-  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
   return !memcmp(&bn, &standard, offsetof(struct bn_kernel, pointers));
 }
 

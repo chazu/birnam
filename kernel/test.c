@@ -424,6 +424,7 @@ static void measure(void)
 
 #ifndef NO_COLLECTOR
 extern void GC_gcollect(void);
+extern int GC_invoke_finalizers(void);
 extern size_t GC_get_gc_no(void), GC_get_heap_size(void);
 #else
 static void GC_gcollect(void)		{ }
@@ -516,6 +517,49 @@ static void testCoroutines(void)
 #endif
 }
 
+/* So many stacks at once that the collector's list of work becomes full. */
+
+#ifndef NO_COLLECTOR
+static int lost= 0;
+static void countLost(void *data)		{ ++lost; }
+
+static oop holds(oop closure, oop self, oop unused)
+{
+  oop object= bn_vector(3, 0);
+  bn.whenFree((oop *)object - 1, countLost, 0);
+  back(bn_nil);
+  return ((struct bn_vector *)object)->elements[0];
+}
+
+/* The collector puts all of this stack into its list at once. */
+
+static oop holdsMany(oop closure, oop self, oop unused)
+{
+  enum { count= 6000 };
+  struct bn_stack *volatile stacks[count];
+  for (int i= 0;  i < count;  ++i)
+    {
+      oop coroutine= onStack(holds);
+      transfer(coroutine, bn_nil);
+      stacks[i]= ((struct bn_coroutine *)coroutine)->stack;
+    }
+  back(bn_nil);
+  return bn_boolean(stacks[0]->pointer && stacks[count - 1]->pointer);
+}
+
+static void testManyStacks(void)
+{
+  size_t size= bn_stackSize;
+  oop a= onStack(holdsMany);
+  bn_stackSize= 512 * 1024;
+  transfer(a, bn_nil);
+  collect();
+  GC_invoke_finalizers();
+  check(lost == 0 && transfer(a, bn_nil) == bn_true, "a collection looks into each of many stacks");
+  bn_stackSize= size;
+}
+#endif
+
 static void measureCoroutines(void)
 {
   long n= 5000000;
@@ -537,6 +581,9 @@ int main(int argc, char **argv)
   bn_initObjects();
   bn_initValues();
   bn_initCoroutines();
+#ifndef NO_COLLECTOR
+  testManyStacks();				/* first, because later the list has more room */
+#endif
   testKernel();
   testLookup();
   testReplaceSend();
