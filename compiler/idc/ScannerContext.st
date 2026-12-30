@@ -48,6 +48,7 @@ ScannerContext on: aString named: aName
     position := 0.
 ]
 
+ScannerContext line: n	[ line := n ]		"if the text begins there"
 ScannerContext file	[ ^file ]
 ScannerContext line	[ ^line ]
 ScannerContext position	[ ^position ]

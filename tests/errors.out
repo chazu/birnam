@@ -19,7 +19,7 @@ lib/st80/Integer.st
 noElement
 emptyCollection
 an error: error: my own
-37
+41
 notOrdinary
 doesNotUnderstand
 wrongArgumentCount
@@ -29,4 +29,5 @@ missing:
 escaped
 42
 41
+true
 exit 0

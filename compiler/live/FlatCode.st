@@ -52,6 +52,7 @@ BlockHomes := [ | flag | { FLAG(Homes); }. flag ]	"a return goes to the home of 
 FlatCode : Object (
     name typeName file line
     source		"the text, if this is a method"
+    isLibrary		"the same function exists as C code in a library, and that is what runs"
     arity		"the number of parameters without self"
     isVariadic
     words
@@ -62,7 +63,7 @@ FlatCode : Object (
     nextLocation	"the index of the next argument, in a function with ...  It starts with the value arity"
     hasHome
     machineCode		"a JoltCode, or nil"
-    loops		"Dictionary from positions to the JoltCode that continues there, or nil"
+    versions		"a FlatVersions, or nil"
     flat		"a _flat, which is the same function for the kernel"
 )
 
@@ -78,7 +79,7 @@ FlatCode named: aString type: aType position: aPosition
     tags := OrderedCollection new.
     size := 2.
     arity := 0.
-    isVariadic := hasHome := false.
+    isVariadic := hasHome := isLibrary := false.
 ]
 
 FlatCode name			[ ^name ]
@@ -87,6 +88,8 @@ FlatCode file			[ ^file ]
 FlatCode line			[ ^line ]
 FlatCode source			[ ^source ]
 FlatCode source: aString	[ source := aString ]
+FlatCode isLibrary		[ ^isLibrary ]
+FlatCode beLibrary		[  isLibrary := true ]
 FlatCode arity			[ ^arity ]
 FlatCode arity: anInteger	[  arity := anInteger ]
 FlatCode isVariadic		[ ^isVariadic ]

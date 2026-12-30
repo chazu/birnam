@@ -214,17 +214,20 @@ FlatTranslator body
 ]
 
 FlatTranslator next		[ position := position + 1.  ^code words at: position - 1 ]
-FlatTranslator nextValue	[ ^self at: self next ]
+FlatTranslator nextLocation	[ ^self next ]
+FlatTranslator nextValue	[ ^self at: self nextLocation ]
 FlatTranslator nextLiteral	[ ^code literals at: self next ]
 FlatTranslator nextLabel	[ ^labels at: self next ]
+FlatTranslator closureLocation	[ ^0 ]
+FlatTranslator stateLocation	[ ^code stateLocation ]
 
 "---- the operations ----"
 
 FlatMessages := [ FlatOperations collect: [:operation | ('x_', operation first asString) asSymbol] ]
 
-FlatTranslator x_move		[ | to | to := self next.  self at: to put: self nextValue ]
-FlatTranslator x_literal	[ | to | to := self next.  self at: to put: (self object: self nextLiteral) ]
-FlatTranslator x_global		[ | to | to := self next.  self at: to put: (function load: (self object: self nextLiteral) offset: self valueOffset) ]
+FlatTranslator x_move		[ | to | to := self nextLocation.  self at: to put: self nextValue ]
+FlatTranslator x_literal	[ | to | to := self nextLocation.  self at: to put: (self object: self nextLiteral) ]
+FlatTranslator x_global		[ | to | to := self nextLocation.  self at: to put: (function load: (self object: self nextLiteral) offset: self valueOffset) ]
 
 FlatTranslator x_setGlobal
 [
@@ -238,8 +241,8 @@ FlatTranslator x_setGlobal
 FlatTranslator stateAt: distance
 [
     | block |
-    distance = 0 ifTrue: [^self at: code stateLocation].
-    block := self at: 0.
+    distance = 0 ifTrue: [^self at: self stateLocation].
+    block := self at: self closureLocation.
     distance - 1 timesRepeat: [block := function load: block offset: self outerOffset].
     ^function load: block offset: self stateOffset
 ]
@@ -247,7 +250,7 @@ FlatTranslator stateAt: distance
 FlatTranslator x_state
 [
     | to vector |
-    to := self next.
+    to := self nextLocation.
     vector := self stateAt: self next.
     self at: to put: (function load: vector offset: self next * 8 + self elementsOffset)
 ]
@@ -263,7 +266,7 @@ FlatTranslator x_setState
 FlatTranslator x_makeState
 [
     | to |
-    to := self next.
+    to := self nextLocation.
     self at: to put: (self call: 'bn_vector' with: (Array with: (self integer: self next) with: (self integer: 0)))
 ]
 
@@ -326,8 +329,8 @@ FlatTranslator slot: receiver name: name fast: aBlock slow: anotherBlock
 FlatTranslator x_slot
 [
     | to receiver name |
-    to := self next.
-    receiver := self next.
+    to := self nextLocation.
+    receiver := self nextLocation.
     name := self nextLiteral.
     self slot: receiver name: name
 	 fast: [self at: to put: (INDIRI8 lhs: (self placeIn: receiver))]
@@ -337,10 +340,10 @@ FlatTranslator x_slot
 FlatTranslator x_setSlot
 [
     | to receiver name from |
-    to := self next.
-    receiver := self next.
+    to := self nextLocation.
+    receiver := self nextLocation.
     name := self nextLiteral.
-    from := self next.
+    from := self nextLocation.
     self slot: receiver name: name
 	 fast: [self add: (ASGNI8 lhs: (self at: from) rhs: (self placeIn: receiver)) dropped;
 		     at: to put: (self at: from)]
@@ -366,11 +369,11 @@ FlatTranslator fill: site selector: selector vtable: vtable count: count
 FlatTranslator x_send
 [
     | to selector receiver count arguments closure site slow end |
-    to := self next.
+    to := self nextLocation.
     selector := self nextLiteral.
-    receiver := self next.
+    receiver := self nextLocation.
     count := self next.
-    arguments := self collect: count with: [self next].
+    arguments := self collect: count with: [self nextLocation].
     count > 8 ifTrue:
        [closure := function call: (function kernel: function bindOffset) with: (Array with: (self object: selector) with: (self at: receiver)).
 	^self at: to put: (self apply: closure to: receiver with: arguments)].
@@ -392,13 +395,13 @@ FlatTranslator x_send
 FlatTranslator x_sendIn
 [
     | to selector type isSuper receiver count arguments closure site slow end vtable |
-    to := self next.
+    to := self nextLocation.
     selector := self nextLiteral.
     type := self nextLiteral.
     isSuper := self next = 1.
-    receiver := self next.
+    receiver := self nextLocation.
     count := self next.
-    arguments := self collect: count with: [self next].
+    arguments := self collect: count with: [self nextLocation].
     vtable := [isSuper ifTrue: [function load: (self object: type) offset: self delegateOffset] ifFalse: [self object: type]].
     closure := [function call: (function kernel: function bindInOffset) with: (Array with: (self object: selector) with: vtable value with: (self at: receiver))].
     count > 8 ifTrue: [^self at: to put: (self apply: closure value to: receiver with: arguments)].
@@ -434,7 +437,7 @@ FlatTranslator x_different	[ self choose: NEI4 ]
 FlatTranslator choose: aType
 [
     | to left no end |
-    to := self next.
+    to := self nextLocation.
     left := self nextValue.
     no := JoltLabel new.
     end := JoltLabel new.
@@ -451,7 +454,7 @@ FlatTranslator choose: aType
 FlatTranslator x_branch
 [
     | location condition label error other |
-    location := self next.
+    location := self nextLocation.
     condition := self next = 1.
     label := self nextLabel.
     error := self nextLabel.
@@ -476,7 +479,7 @@ FlatTranslator x_jump	[ self add: (BRA to: self nextLabel) ]
 FlatTranslator x_skip
 [
     | location |
-    location := self next.
+    location := self nextLocation.
     self add: (BRZ if: (self isError: location) to: self nextLabel)
 ]
 
@@ -496,8 +499,8 @@ FlatTranslator x_return	[ self returnValue: self nextValue ]
 FlatTranslator x_returnHome
 [
     self returnValue: (self call: 'bn_return' with: (Array
-	with: (function load: (self at: 0) offset: self homeOffset)
-	with: (function load: (self at: 0) offset: self blockSerialOffset)
+	with: (function load: (self at: self closureLocation) offset: self homeOffset)
+	with: (function load: (self at: self closureLocation) offset: self blockSerialOffset)
 	with: self nextValue))
 ]
 
@@ -506,7 +509,7 @@ FlatTranslator x_returnHome
 FlatTranslator x_block
 [
     | to block flags place serial |
-    to := self next.
+    to := self nextLocation.
     block := self nextLiteral.		"a _flat"
     flags := self next.
     place := self integer: 0.
@@ -514,14 +517,14 @@ FlatTranslator x_block
     (flags bitAnd: BlockHome) = 0 ifFalse: [place := self homeAddress.  serial := function load: self homeAddress offset: self serialOffset].
     (flags bitAnd: BlockHomes) = 0
 	ifFalse:
-	   [place := function load: (self at: 0) offset: self homeOffset.
-	    serial := function load: (self at: 0) offset: self blockSerialOffset].
+	   [place := function load: (self at: self closureLocation) offset: self homeOffset.
+	    serial := function load: (self at: self closureLocation) offset: self blockSerialOffset].
     self at: to put: (self call: 'bn_block' with:
        (OrderedCollection new
 	    add: (function load: (self object: block) offset: 0);
 	    add: (self integer: (self arityOf: block));
-	    add: ((flags bitAnd: BlockOuter) = 0 ifTrue: [self object: nil] ifFalse: [self at: 0]);
-	    add: ((flags bitAnd: BlockState) = 0 ifTrue: [self object: nil] ifFalse: [self at: code stateLocation]);
+	    add: ((flags bitAnd: BlockOuter) = 0 ifTrue: [self object: nil] ifFalse: [self at: self closureLocation]);
+	    add: ((flags bitAnd: BlockState) = 0 ifTrue: [self object: nil] ifFalse: [self at: self stateLocation]);
 	    add: place;
 	    add: serial;
 	    yourself)).
@@ -553,8 +556,8 @@ FlatTranslator x_openHome
 FlatTranslator x_argument
 [
     | to vector index |
-    to := self next.
-    vector := self next.
+    to := self nextLocation.
+    vector := self nextLocation.
     index := self next.
     self at: to putElementOf: vector index: [self integer: index]
 ]
@@ -562,9 +565,9 @@ FlatTranslator x_argument
 FlatTranslator x_nextArgument
 [
     | to vector next |
-    to := self next.
-    vector := self next.
-    next := self next.
+    to := self nextLocation.
+    vector := self nextLocation.
+    next := self nextLocation.
     self at: to putElementOf: vector index: [self at: next].
     self at: next put: (ADDI4 lhs: (self at: next) rhs: (self integer: 1))
 ]
@@ -732,32 +735,7 @@ LiveJoltCompiler return: form
 ]
 
 
-"---- machine code for functions that run often ----"
-
-"The kernel's interpreter asks for it.  Position 0 is the start of the function.  Another position is in
- a loop."
-
-FlatCode _codeAt: position
-[
-    | code |
-    position = 0
-	ifTrue:
-	   [code := (FlatTranslator translate: self for: nil) install.
-	    code == nil ifTrue: [^nil].
-	    machineCode := code.
-	    ^self setCode: code address in: flat].
-    loops == nil ifTrue: [loops := Dictionary new].
-    code := loops at: position ifAbsent: [nil].
-    code == nil ifTrue: [loops at: position put: (code := (LoopTranslator translate: self from: position) install)].
-    ^code address
-]
-
-FlatCode setCode: address in: aFlat
-{
-  ((struct bn_flat *)v_aFlat)->code= (bn_code)(intptr_t)bn_integerValue(v_address);
-  return v_address;
-}
-
+"---- loops ----"
 
 "I make a function that continues a call that began in the interpreter.  The locations, the frame and the
  home are those of the interpreter, and it also ends the call."

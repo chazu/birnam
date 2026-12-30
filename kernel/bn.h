@@ -181,7 +181,8 @@ oop bn_call7(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oo
 oop bn_call8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h);
 oop bn_apply(oop closure, oop self, oop arguments);	/* arguments is a _vector */
 
-void bn_flush(oop selector);				/* forget cached methods; 0: all of them */
+void bn_flush(oop selector);				/* a method changed: forget cached methods, and all that depends on them; 0: all of them */
+void bn_flushEntries(oop selector);			/* forget cached methods.  They are the same, but their code changed */
 oop  bn_lookup(oop vtable, oop selector);		/* the method that every receiver gets, or nil if that is not certain */
 
 /* A site is a word in compiled code that remembers the last method.  It points
@@ -202,6 +203,7 @@ extern struct bn_place bn_noPlace;
 
 void bn_fill(struct bn_entry **site, oop selector, oop vtable, int count);	/* if the method takes count arguments */
 void bn_fillPlace(struct bn_place **site, oop object, oop name);
+long bn_slotOffset(oop vtable, oop name);		/* in words, or -1 if the family has no such slot at a fixed place */
 
 /* ---- the state of one computation ---- */
 
@@ -254,6 +256,7 @@ static inline void bn_leave(struct bn_frame *frame)	{ frame->context->frame= fra
  *   if (!bn_begin(&frame, &info)) { answer= bn_fullStack(); bn_leave(&frame); return answer; } */
 
 int  bn_begin(struct bn_frame *frame, struct bn_methodinfo *info);	/* bn_enter() and bn_check() */
+size_t bn_stackLeft(void);			/* in bytes */
 oop  bn_fullStack(void);			/* the _error */
 
 /*   struct bn_home home;
@@ -278,6 +281,7 @@ void bn_printFrames(void);			/* the active calls, newest first, on stderr */
 
 oop  bn_fail(const char *kind, const char *message, oop selector, oop receiver);
 int  bn_isError(oop object);
+int  bn_isErrorFamily(oop vtable);
 void bn_pushHandler(struct bn_handler *handler, oop object);
 void bn_popHandler(struct bn_handler *handler);
 
@@ -416,6 +420,7 @@ struct bn_flat
   int home;					/* true if a block returns to this function */
   uint32_t heat;				/* the count */
   struct bn_site *sites;			/* what the sends found, or 0: one for each word.  Only those of sends and slots have a use */
+  uint8_t *refused;				/* 1 at the position of an operation where a guess was wrong too often, or 0 */
   struct bn_methodinfo info;
 };
 
@@ -433,6 +438,37 @@ bn_code bn_interpreter(int arity);		/* the function that interprets a _flat with
  * began it also ends it, and answers the value of bn_run(). */
 
 oop bn_run(oop code, oop *locations, struct bn_frame *frame, struct bn_home *home, size_t position);
+
+/* ---- optimized code (flat.c) ---- */
+
+/* Optimized code is correct as long as its assumptions are true: that certain
+ * selectors find the same methods.  They belong to a version.  When a method
+ * with such a selector changes, valid becomes 0, and the _flat goes back to the
+ * interpreter.  The code looks at valid at its start and after each operation
+ * that can run unknown code. */
+
+struct bn_version { uintptr_t valid;  oop flat;  bn_code code;  uintptr_t serial; };	/* code: for calls, or 0 */
+
+oop  bn_version(oop flat);			/* an object with this payload */
+void bn_assume(oop version, oop selector);
+void bn_dropVersions(oop selector);		/* bn_flush() calls it */
+
+/* The code can have methods and blocks in it that it would call otherwise, each
+ * with its own locations, and it can keep integers as numbers.  When a guess
+ * is wrong, or the version is not valid any more, it returns the answer of
+ * bn_exit().  This gives the interpreter the state that it would have, and lets
+ * it finish all the calls.  exit is a _vector:
+ *
+ *   the version, a count or nil if there was no guess,
+ *   a _vector with the locations of the numbers, a _vector with pairs of a location and its object,
+ *   a _vector with triples for variables that blocks share: the location of the state vector, the index
+ *   in it, and the location that has the value,
+ *   and for each call, the outermost first: _flat, first location, position, location of the result, line
+ *
+ * The locations of the outermost call are at outer.  The others are at inner,
+ * and their frames are in frames. */
+
+oop bn_exit(oop exit, oop *outer, oop *inner, int64_t *numbers, struct bn_frame *frame, struct bn_frame *frames, struct bn_home *home);
 
 /* ---- machine code (code.c) ---- */
 
@@ -484,7 +520,7 @@ union bn_word { uint64_t n;  void *p;  bn_code code; };
 struct bn_target { const char *paths;  uint32_t copy; };	/* copy: the number of the object, or 0 */
 struct bn_fixup	 { uint32_t word, target; };			/* this word refers to this target */
 
-enum { bn_imageVersion= 2 };			/* changes with the payloads of the kernel's families */
+enum { bn_imageVersion= 3 };			/* changes with the payloads of the kernel's families */
 
 struct bn_image
 {

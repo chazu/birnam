@@ -119,25 +119,38 @@ enum { placeBits= 12, placeCount= 1 << placeBits };	/* the entry n can also be a
 static struct bn_place *places[placeCount];
 static oop s_slotAt_, s_slotAt_put_, standardGet, standardPut;
 
+static size_t offsetIn(oop vtable, oop name)
+{
+  oop data= asVtable(vtable)->data;
+  if (bn_lookup(vtable, s_slotAt_) != standardGet || bn_lookup(vtable, s_slotAt_put_) != standardPut) return NO_PLACE;
+  if (!bn_isKindOf(data, layoutVtable)) return NO_PLACE;
+  for (size_t i= 0;  i < sizeOf(asLayout(data)->fixed);  ++i)
+    if (asVector(asLayout(data)->fixed)->elements[i] == name) return offsetof(struct object, slots) / sizeof(oop) + i;
+  return NO_PLACE;
+}
+
 static struct bn_place *findPlace(oop object, oop name)
 {
-  oop vtable= bn_vtable(object), *slot= 0;
+  oop vtable= bn_vtable(object);
   size_t index= bn_hash(vtable, name, placeBits), offset= NO_PLACE;
   struct bn_place *known= 0;
   for (size_t i= 0;  i < 2;  ++i)
     if ((known= places[index ^ i]) && known->vtable == vtable && known->name == name)
       return known->offset == NO_PLACE ? &bn_noPlace : known;
-  if (bn_lookup(vtable, s_slotAt_) == standardGet && bn_lookup(vtable, s_slotAt_put_) == standardPut && layoutOf(object))
-    {
-      slot= place(object, name);
-      if (slot >= asObject(object)->slots && slot < asObject(object)->slots + sizeOf(layoutOf(object)->fixed))
-	offset= (size_t)(slot - (oop *)object);
-    }
+  offset= offsetIn(vtable, name);
   if ((known= places[index ^ 1])) known->vtable= 0;
   places[index ^ 1]= places[index];
   places[index]= known= bn_pointers(sizeof(*known));
   *known= (struct bn_place){ vtable, name, offset };
   return offset == NO_PLACE ? &bn_noPlace : known;
+}
+
+/* This is true until a method for one of the two messages changes. */
+
+long bn_slotOffset(oop vtable, oop name)
+{
+  size_t offset= bn.place == findPlace ? offsetIn(vtable, name) : NO_PLACE;
+  return offset == NO_PLACE ? -1 : (long)offset;
 }
 
 static void flushed(oop selector)

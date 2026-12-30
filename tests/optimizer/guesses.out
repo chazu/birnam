@@ -1,0 +1,94 @@
+102098
+200000
+200
+numbers
+3486784401
+717897987691852588770249
+-44567640326363195900190045974568007
+18446744073709551616
+6
+10.5
+9223372036854775807
+-2
+-9223372036854775811
+OrderedCollection(3 1 2 7 5)
+OrderedCollection(-4 -1 6 -1 -7)
+OrderedCollection(1 2 5 7 2)
+OrderedCollection(0 7 0 15 15)
+OrderedCollection(-4 1 0 -5 -5)
+OrderedCollection(3 -1 -8 -1 7)
+OrderedCollection(-2 3 1 -3 -4)
+OrderedCollection(-1 1 8 -7 -15)
+OrderedCollection(1 8 0 4611686018427387904)
+OrderedCollection(2 8 0 4611686018427387904)
+OrderedCollection(1099511627776 8 0 4611686018427387904)
+OrderedCollection(9223372036854775808 8 0 4611686018427387904)
+OrderedCollection(18446744073709551616 8 0 4611686018427387904)
+OrderedCollection(0 8 0 4611686018427387904)
+OrderedCollection(0 8 0 4611686018427387904)
+OrderedCollection(0 8 0 4611686018427387904)
+OrderedCollection(-1 -8 -1 -4611686018427387904)
+OrderedCollection(-2 -8 -1 -4611686018427387904)
+OrderedCollection(-1099511627776 -8 -1 -4611686018427387904)
+OrderedCollection(-9223372036854775808 -8 -1 -4611686018427387904)
+OrderedCollection(-18446744073709551616 -8 -1 -4611686018427387904)
+OrderedCollection(-1 -8 -1 -4611686018427387904)
+OrderedCollection(-1 -8 -1 -4611686018427387904)
+OrderedCollection(-1 -8 -1 -4611686018427387904)
+OrderedCollection(1000 8000 250 4611686018427387904000)
+OrderedCollection(2000 8000 250 4611686018427387904000)
+OrderedCollection(1099511627776000 8000 250 4611686018427387904000)
+OrderedCollection(9223372036854775808000 8000 250 4611686018427387904000)
+OrderedCollection(18446744073709551616000 8000 250 4611686018427387904000)
+OrderedCollection(500 8000 250 4611686018427387904000)
+OrderedCollection(0 8000 250 4611686018427387904000)
+OrderedCollection(0 8000 250 4611686018427387904000)
+OrderedCollection(-1000 -8000 -250 -4611686018427387904000)
+OrderedCollection(-2000 -8000 -250 -4611686018427387904000)
+OrderedCollection(-1099511627776000 -8000 -250 -4611686018427387904000)
+OrderedCollection(-9223372036854775808000 -8000 -250 -4611686018427387904000)
+OrderedCollection(-18446744073709551616000 -8000 -250 -4611686018427387904000)
+OrderedCollection(-500 -8000 -250 -4611686018427387904000)
+OrderedCollection(-1 -8000 -250 -4611686018427387904000)
+OrderedCollection(-1 -8000 -250 -4611686018427387904000)
+OrderedCollection(true true false true false false true)
+OrderedCollection(false true true false true false false)
+OrderedCollection(false false false true true true false)
+OrderedCollection(false false false true true true false)
+OrderedCollection(false true true false true false false)
+blocks
+found 3
+missing
+found 3
+140
+413
+OrderedCollection(1217 1229 1241 1253 1265 1110)
+2044
+44
+32
+families
+13
+2
+20
+14
+20
+13
+9
+13
+errors
+45
+'103 +'
+2
+attempt to index non-existent element
+noElement
+more
+>
+more
+not here
+attempt to index non-existent element
+doesNotUnderstand: no method for this selector: foo: (receiver: SmallInteger)
+  tests/optimizer/guesses.st:103 Trial [] in fail:
+  lib/st80/Number.st:75 Number to:do:
+  tests/optimizer/guesses.st:103 Trial fail:
+  tests/optimizer/guesses.st:180  module
+exit 1

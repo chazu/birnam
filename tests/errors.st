@@ -16,6 +16,10 @@ Test escape		[ [self missing] onError: [:e | ^'escaped'].  'not here' putln ]
 Test dead		[ ^[^1] ]
 Test handler		[ 'handler: ' put ]
 
+"A method for _error itself"
+
+_error describe		[ ^self kind asString, ' in line ', self line printString ]
+
 [
     | t e |
     t := Test new.
@@ -44,4 +48,5 @@ Test handler		[ 'handler: ' put ]
     t escape putln.
     ([t fails + 1] onError: [:x | x receiver _vtable methodAt: #missing: put: [:n | n + 40].  retry]) putln.
     t fails putln.
+    e := nil missing.	(e describe endsWith: e line printString) putln.
 ]

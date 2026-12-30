@@ -73,9 +73,11 @@ These are the agreed design decisions for the new birnam. If an older document i
 - `FlatTranslator` makes Jolt instruction trees from the flat form, and Jolt makes machine code for arm64 or x86_64. The processor is chosen when the program runs.
 - Each function keeps all its values in one block of its stack frame. So the state is complete between two operations, and an interpreter can continue there.
 - The kernel has the interpreter for the flat form (`kernel/flat.c`). It uses the same frame, home and locations as machine code. So machine code can call `bn_run()` with a position at any operation, and answer its result.
+- Small integers from -128 to 1023 and all characters are always the same objects.
 - New functions run in the interpreter. It counts the calls and the ends of loops of each function. After 1000 of them, it asks the live compiler for machine code (`bn.hot`). A program can change the limit: `LiveSystem machineCodeAfter: 100`. The compiler of birnam loads its own source 3 times faster with this rule than with machine code at once.
-- A loop does not wait for the next call. It gets a function that continues at this position with the locations, the frame and the home of the interpreter (`LoopTranslator`).
-- `birnam live -m N` sets the limit, `-m 0` makes machine code at once, and `-n` makes none. `-l N` leaves the machine code of each method at its operation N. The tests use all of them.
+- The libraries keep the source text of their methods. `LiveSystem sourceOf: #do: in: OrderedCollection` answers it, as for a live method.
+- A loop does not wait for the next call. It gets a function that continues at this position with the locations, the frame and the home of the interpreter.
+- `birnam live -m N` sets the limit, `-m 0` makes machine code at once, and `-n` makes none. `-e` prints errors of the optimizer. `-l N` leaves the machine code of each method at its operation N. The tests use all of them.
 - The data of each closure is a `_flat` object of the kernel. It keeps the `FlatCode`, the machine code and the literals in memory. When nothing refers to it, the collector frees the machine code. A method that runs refers to its closure, so its code stays.
 - An `{ import: X }` in live source loads `X.so`. If there is no library with this name, it compiles `X.st`.
 - A new definition of a prototype changes the existing one if the base is the same and no slot is missing. Then all clones get the new slots. Otherwise there is a new prototype, and the compiler writes a message.
@@ -127,9 +129,18 @@ These are the agreed design decisions for the new birnam. If an older document i
 
 ## Optimization
 
-- An optimization that is more than a site, for example an inlined method, records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.
-- If the assumption is false, the code gives its values and its position to an interpreter, which continues in the middle of the method.
-- The same method works for C code and for Jolt machine code.
+- The optimizer (`compiler/live/Optimizer.st`) makes the machine code for functions and loops that run often. The interpreter remembers at each send which family the receiver had (`struct bn_site`). From this the optimizer makes guesses.
+- A guess is: this receiver has this family, this value is a small integer, this block is that literal. The code has a guard for each guess, if it does not know the answer already.
+- A send with a known method becomes a copy of that method, and the value of a known block becomes a copy of the block. This is also true for the methods of the libraries that have no C code, because the libraries keep their source text. The libraries themselves do not change.
+- Integers are numbers in the frame, and variables that blocks share are in the frame too. An object is made, and the shared variable is written, only when other code can see it.
+- When a guard fails, the code leaves. A description in the code names the values and the calls that the interpreter would have at this position. `bn_exit()` makes this state, and the interpreter finishes all the calls. So the copies of methods are also in the trace of an error.
+- After 4 failures at one operation, the code is replaced, and the next version does not make this guess (`refused` in `struct bn_flat`). A function has at most 6 versions for each start position. After that it gets simple machine code.
+- An assumption that has no guard is that a selector still finds the same method. Each version of the code records its selectors in a table of the kernel (`bn_assume()`). When a method for one of them changes, `bn_flush()` makes the version invalid, and new calls go to the interpreter. The code itself looks at the word `valid` at its start and after each operation that can run other code, and leaves if it is 0. So a method can change at any time, also while a copy of it runs.
+- An error in the optimizer has no effect on the program: the function gets simple machine code. `birnam live -e` prints such errors. The tests use it.
+- C code of the libraries is not optimized, and it does not need to leave: it copies no methods. A block that a C function calls many times is optimized, but the C function is not. This changes only if the function that calls it runs often.
+- For integers outside of -128 to 1023, `==` can answer `true` or `false` if the values are equal. In optimized code, a number has no identity. `=` is always correct.
+- If one small integer gets its own family with `_own`, all uses of this number have it, because small integers are shared. Arithmetic in optimized code ignores it.
+- The tests compare the interpreter with the optimizer on random programs (`tests/optimizer/compare.py`).
 
 ## Concurrency
 

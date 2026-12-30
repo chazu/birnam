@@ -8,6 +8,7 @@
 
 #include "bn.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* The operands: l is a location, k the index of a literal (from 1), p the
@@ -287,18 +288,20 @@ static const struct bn_function run[10];
 
 /* The closure, or an entry of the cache, does not know the new code yet. */
 
-static oop runNewCode(oop closure, oop self, int count, const oop *a)
+static void tellClosure(oop closure)
 {
   struct bn_flat *flat= asFlat(((struct bn_closure *)closure)->data);
-  bn_code code= flat->code;
-  if (((struct bn_closure *)closure)->method != code)
-    {
-      static oop blockVtable= 0;
-      if (!blockVtable) blockVtable= bn_vtable(bn_import("_block"));
-      ((struct bn_closure *)closure)->method= code;
-      if (!bn_isKindOf(closure, blockVtable)) bn_flush(bn_intern(flat->info.name));
-    }
-  return callMethod(code, closure, self, (uint32_t)count, a);
+  static oop blockVtable= 0;
+  if (((struct bn_closure *)closure)->method == flat->code) return;
+  if (!blockVtable) blockVtable= bn_vtable(bn_import("_block"));
+  ((struct bn_closure *)closure)->method= flat->code;
+  if (!bn_isKindOf(closure, blockVtable)) bn_flushEntries(bn_intern(flat->info.name));
+}
+
+static oop runNewCode(oop closure, oop self, int count, const oop *a)
+{
+  tellClosure(closure);
+  return callMethod(((struct bn_closure *)closure)->method, closure, self, (uint32_t)count, a);
 }
 
 static oop interpret(oop closure, oop self, int count, const oop *arguments)
@@ -382,4 +385,119 @@ oop bn_flatClosure(oop code)
   ((struct bn_closure *)closure)->method= asFlat(code)->code;
   ((struct bn_closure *)closure)->arity= asFlat(code)->arity;
   return closure;
+}
+
+/* ---- optimized code ---- */
+
+/* The collector does not look into this table.  So a version can go away, and
+ * then forget() removes it. */
+
+static struct assumption { oop selector;  struct bn_version *version;  uintptr_t serial; } *assumptions= 0;
+static size_t assumptionCount= 0, assumptionSize= 0;
+
+static void forget(void *serial)
+{
+  size_t count= 0;
+  for (size_t i= 0;  i < assumptionCount;  ++i)
+    if (assumptions[i].serial != (uintptr_t)serial) assumptions[count++]= assumptions[i];
+  assumptionCount= count;
+}
+
+oop bn_version(oop flat)
+{
+  static uintptr_t serial= 0;
+  oop version= bn_alloc(bn_vtable(bn_import("_object")), sizeof(struct bn_version));
+  *(struct bn_version *)version= (struct bn_version){ 1, flat, 0, ++serial };
+  if (bn.whenFree) bn.whenFree(version, forget, (void *)serial);
+  return version;
+}
+
+void bn_assume(oop object, oop selector)
+{
+  struct bn_version *version= (struct bn_version *)object;
+  if (assumptionCount == assumptionSize)
+    {
+      assumptionSize= assumptionSize * 2 + 64;
+      assumptions= realloc(assumptions, assumptionSize * sizeof(*assumptions));
+      if (!assumptions) abort();
+    }
+  assumptions[assumptionCount++]= (struct assumption){ selector, version, version->serial };
+}
+
+static void drop(struct bn_version *version)
+{
+  struct bn_flat *flat= asFlat(version->flat);
+  version->valid= 0;
+  if (flat->code != version->code) return;
+  flat->code= bn_interpreter(flat->arity);
+  flat->heat= 0;
+}
+
+void bn_dropVersions(oop selector)
+{
+  size_t count= 0;
+  for (size_t i= 0;  i < assumptionCount;  ++i)
+    if (!selector || assumptions[i].selector == selector) drop(assumptions[i].version);
+  for (size_t i= 0;  i < assumptionCount;  ++i)
+    if (assumptions[i].version->valid) assumptions[count++]= assumptions[i];
+  assumptionCount= count;
+}
+
+enum { maximumWrong= 4, levelSize= 5 };
+
+/* The guess was wrong again.  After a few times, the next version must not
+ * make it. */
+
+static void countWrong(oop *exit, struct bn_flat *flat, size_t position)
+{
+  int64_t count= bn_integerValue(exit[1]) + 1;
+  exit[1]= bn_integer(count);
+  if (count < maximumWrong) return;
+  if (!flat->refused) flat->refused= bn_bytes(flat->size);
+  flat->refused[position - 1]= 1;
+  drop((struct bn_version *)exit[0]);
+}
+
+oop bn_exit(oop exit, oop *outer, oop *inner, int64_t *numbers, struct bn_frame *frame, struct bn_frame *frames, struct bn_home *home)
+{
+#define N(OBJECT)	((size_t)bn_integerValue(OBJECT))
+#define LOCATION(N)	((N) < size ? outer + (N) : inner + ((N) - size))
+  oop *e= asVector(exit)->elements, *each= e + 5;
+  size_t size= (size_t)asFlat(each[0])->locations, last= (asVector(exit)->size - 5) / levelSize - 1;
+  for (size_t i= 0;  i < asVector(e[2])->size;  ++i)
+    {
+      size_t n= N(asVector(e[2])->elements[i]);
+      *LOCATION(n)= bn_integer(numbers[n]);
+    }
+  for (size_t i= 0;  i < asVector(e[3])->size;  i += 2) *LOCATION(N(asVector(e[3])->elements[i]))= asVector(e[3])->elements[i + 1];
+  for (size_t i= 0;  i < asVector(e[4])->size;  i += 3)
+    {
+      oop *variable= asVector(e[4])->elements + i;
+      asVector(*LOCATION(N(variable[0])))->elements[N(variable[1])]= *LOCATION(N(variable[2]));
+    }
+  frame->line= (int)N(each[4]);
+  for (size_t i= 0;  i < last;  ++i)
+    {
+      struct bn_flat *flat= asFlat(each[(i + 1) * levelSize]);
+      frames[i]= (struct bn_frame){ i ? frames + i - 1 : frame, &flat->info, frame->context, (int)N(each[(i + 1) * levelSize + 4]) };
+    }
+  frame->context->frame= last ? frames + last - 1 : frame;
+  if (e[1] != bn_nil)
+    countWrong(e, asFlat(each[last * levelSize]), N(each[last * levelSize + 2]));
+  else if (((struct bn_version *)e[0])->valid)	/* there is a request: come back soon */
+    asFlat(each[0])->heat= bn.heat;
+  for (;  last;  --last)
+    {
+      oop *level= each + last * levelSize, answer= bn_run(level[0], LOCATION(N(level[1])), frames + last - 1, 0, N(level[2]));
+      frame->context->frame= frames[last - 1].caller;
+      *LOCATION(N(level[3]))= answer;
+    }
+  if (N(each[2]) == 1)				/* a new call: this code is old */
+    {
+      struct bn_flat *flat= asFlat(each[0]);
+      warm(flat);
+      if (flat->code == bn_interpreter(flat->arity) && bn.hot && flat->heat >= bn.heat) askForCode(flat, each[0], 0);
+      tellClosure(outer[0]);
+    }
+  return bn_run(each[0], outer, frame, home, N(each[2]));
 }

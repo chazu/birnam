@@ -1,7 +1,7 @@
 { import: st80 }
 { import: LiveCompiler }
 
-"birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-l N] [FILE]...: compile the files into the running system,
+"birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-e] [-l N] [FILE]...: compile the files into the running system,
  and run them.  A file with the suffix .so is a library or an image.  Without a file, or with -i, read
  declarations and statements from the terminal.  The kernel's interpreter runs new methods, and a method
  gets machine code when it has run often.  -m N: after N calls.  -m 0: at once.  -n: never.  With -l N,
@@ -196,6 +196,7 @@ LiveCommand run: arguments
 	at: $i put: [:option | interactive := true];
 	at: $n put: [:option | LiveSystem machineCodeAfter: nil];
 	at: $m put: [:option :number | number asInteger isNil ifTrue: [self usage].  LiveSystem machineCodeAfter: number asInteger];
+	at: $e put: [:option | OptTellsErrors := true];
 	at: $l put: [:option :number | LiveSystem machineCodeAfter: 0.  (FlatLeave := number asInteger) isNil ifTrue: [self usage]];
 	at: $? put: [:option | self usage];
 	default: [:file | files add: file];
@@ -215,6 +216,6 @@ LiveCommand run: arguments
 
 LiveCommand usage
 [
-    'usage: birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-l N] [FILE]...' putError.
+    'usage: birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-e] [-l N] [FILE]...' putError.
     Smalltalk quit: 2
 ]

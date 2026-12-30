@@ -1,6 +1,7 @@
 { import: Compiler }
 { import: FlatGenerator }
 { import: FlatTranslator }
+{ import: Optimizer }
 { import: Smalltalk }
 
 { include <stdio.h> }
@@ -32,7 +33,7 @@ LiveSystem withdraw: name		{ bn_withdraw(TEXT(v_name)); }
 
 "The slots of an object.  An object without slots is not an error here."
 
-LiveSystem slotsOf: anObject		[ ^[anObject _slotNames] onError: [:error | ^#()] ]
+LiveSystem slotsOf: anObject		[ ^(self isError: anObject) ifTrue: [#()] ifFalse: [[anObject _slotNames] onError: [:error | ^#()]] ]
 
 LiveSystem parentOf: anObject		"the vtable that the object's vtable delegates to"
 {
@@ -273,7 +274,7 @@ LiveSystem machineCodeAfter: anInteger
     struct bn_context *context= bn_context();
     struct bn_handler *handlers= context->handlers;
     oop answer= 0;
-    if (isBusy) return 0;
+    if (isBusy || bn_stackLeft() < 1 << 18) return 0;
     isBusy= 1;
     context->handlers= 0;
     answer= bn.send1(bn_intern("_codeAt:"), ((struct bn_flat *)flat)->owner, bn_integer((int64_t)position));
@@ -433,3 +434,48 @@ LiveCompiler parse: aString named: aName with: aBlock
 ]
 
 Parser atEndOfSource		[ ^type isNil ]
+
+"---- library methods for the optimizer ----"
+
+"I compile the source of a method that exists, and change nothing.  If I cannot do it, that has no
+ meaning for the program that runs."
+
+LibraryCompiler : LiveCompiler ()
+
+LibraryCompiler fail: error			[ failure := error.  ^nil ]
+LibraryCompiler warn: message at: aPosition	[]
+LibraryCompiler makesMachineCode		[ ^false ]
+
+"In a library, the code in braces is C code."
+
+LibraryEncoder : LiveEncoder ()
+
+LibraryEncoder variablesIn: code at: aPosition	[ ^self error: 'this method has C code' at: aPosition ]
+
+LibraryGenerator : LiveGenerator ( made )
+
+LibraryGenerator code				[ ^made ]
+LibraryGenerator install: aMethodNode
+[
+    functions do: [:each | each beLibrary].
+    made := functions last.
+    made source: aMethodNode source.
+    self closure
+]
+
+LibraryCompiler codeFor: aString file: fileName line: n		"a FlatCode or nil"
+[
+    | gen |
+    gen := LibraryGenerator for: self.
+    self compiling:
+       [parser := Parser on: ((ScannerContext on: aString named: fileName) line: n; yourself) notifying: self.
+	parser parse addTo: self.
+	program do: [:node |
+	    node encode: (LibraryEncoder for: self).
+	    node genDeclaration: gen.
+	    node genImplementation: gen.
+	    node genInitialisation: gen]].
+    ^failure == nil ifTrue: [gen code]
+]
+
+[ OptLibrary := FlatLibrary compiler: [:source :file :line | (LibraryCompiler withSearchPaths: #()) codeFor: source file: file line: line] ]

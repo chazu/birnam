@@ -32,13 +32,14 @@ static void setVtable(oop object, oop vtable)		{ ((oop *)object)[-1]= vtable; }
 
 oop bn_vtable(oop object)				{ return object ? ((oop *)object)[-1] : 0; }
 
-int bn_isKindOf(oop object, oop family)
+static int isBelow(oop vtable, oop family)
 {
-  oop vtable= bn_vtable(object);
   if (!vtable) return 0;
   while (vtable != bn_nil && vtable != family) vtable= asVtable(vtable)->delegate;
   return vtable == family;
 }
+
+int bn_isKindOf(oop object, oop family)			{ return isBelow(bn_vtable(object), family); }
 
 const char *bn_name(oop selector)			{ return asSelector(selector)->elements; }
 
@@ -114,6 +115,13 @@ static inline int check(void)
 
 int bn_check(void)					{ return check(); }
 
+size_t bn_stackLeft(void)
+{
+  char here= 0;
+  uintptr_t low= bn_context()->floor;
+  return (uintptr_t)&here > low ? (uintptr_t)&here - low : 0;
+}
+
 void bn_enter(struct bn_frame *frame, struct bn_methodinfo *info)
 {
   struct bn_context *context= bn_context();
@@ -186,6 +194,7 @@ static _Noreturn void stop(const char *message, const char *detail)
 }
 
 int bn_isError(oop object)				{ return bn_isKindOf(object, errorVtable); }
+int bn_isErrorFamily(oop vtable)			{ return isBelow(vtable, errorVtable); }
 
 void bn_pushHandler(struct bn_handler *handler, oop object)
 {
@@ -469,7 +478,7 @@ static void remember(oop vtable, oop selector, oop closure)
   ++*presence(selector);
 }
 
-void bn_flush(oop selector)
+void bn_flushEntries(oop selector)
 {
   if (!selector || *presence(selector))
     for (size_t i= 0;  i < cacheSize;  ++i)
@@ -477,6 +486,12 @@ void bn_flush(oop selector)
 	if (cache[i].first && (!selector || cache[i].first->selector == selector)) discard(&cache[i].first);
 	if (cache[i].second && (!selector || cache[i].second->selector == selector)) discard(&cache[i].second);
       }
+}
+
+void bn_flush(oop selector)
+{
+  bn_flushEntries(selector);
+  bn_dropVersions(selector);
   if (bn.flushed) bn.flushed(selector);
 }
 

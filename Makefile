@@ -1,5 +1,5 @@
 # make		the kernel, the library and the birnam command, in build/
-# make test	all tests
+# make test	all tests.  Its parts: make test-compilers, test-live, test-optimizer, test-images
 # make run FILE=x.st
 # make live	the prompt
 # make bench	times of some small programs
@@ -28,6 +28,8 @@ LEAVE	= language errors stop library numbers
 LAST	= 20
 # the programs that work as an image: jolt keeps an address of machine code
 IMAGES	= $(filter-out jolt,$(TESTS))
+# groups of random programs for the optimizer
+RANDOM	= 1 2 3 4
 REJECT	= $(patsubst tests/reject/%.st,%,$(wildcard tests/reject/*.st))
 
 all : $(LIBS) kernel
@@ -35,8 +37,16 @@ all : $(LIBS) kernel
 kernel :
 	$(MAKE) -C kernel all
 
-test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code \
-	$(TESTS:%=interpret-%) $(TESTS:%=hot-%) $(LEAVE:%=leave-%) $(IMAGES:%=image-%) image-objects image-self alien-random alien-layout alien-wrap alien-zlib
+test : test-compilers test-live test-optimizer test-images
+
+test-compilers : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%)
+
+test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code $(TESTS:%=interpret-%) $(TESTS:%=hot-%) \
+	$(LEAVE:%=leave-%) alien-random alien-layout alien-wrap alien-zlib
+
+test-optimizer : $(TESTS:%=optimize-%) optimize-guesses $(RANDOM:%=optimize-random-%) optimize-self
+
+test-images : $(IMAGES:%=image-%) image-objects image-self
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -88,13 +98,22 @@ $(REJECT:%=reject-%) : reject-% : all
 	@if $(IDC) tests/reject/$*.st > /dev/null 2> build/tests/$*.idc; then echo "FAIL: $* compiled"; exit 1; fi
 	@diff tests/reject/$*.out build/tests/$*.err && diff tests/reject/$*.out build/tests/$*.idc && echo "rejected: $*"
 
-# compiler/idc must write the same C as compiler/bnc, also for its own source.
+# compiler/idc must write the same C as compiler/bnc, also for its own source.  The build has the
+# output of bnc for most files.
 
-$(COMPARE:%=compare-%) : compare-% : all
-	@mkdir -p build/compare/$(*D)
-	@$(BNC) $* -o build/compare/$*.bnc.c 2> build/compare/$*.err
-	@$(IDC) -o build/compare/$*.idc.c $* 2> build/compare/$*.err
-	@cmp build/compare/$*.bnc.c build/compare/$*.idc.c && echo "same: $*"
+bncOutput = $(if $(filter tests/compare/%,$1),build/compare/$1.bnc.c,$(if $(filter tests/%,$1),build/$(1:.st=.c),build/lib/$(notdir $(1:.st=.c))))
+
+build/compare/tests/compare/%.bnc.c : tests/compare/% $(wildcard compiler/bnc/*.py) $(SOURCES)
+	@mkdir -p $(@D)
+	@$(BNC) $< -o $@ 2> $@.err
+
+define COMPARISON
+compare-$1 : $(call bncOutput,$1) all
+	@mkdir -p build/compare/$(dir $1)
+	@$$(IDC) -o build/compare/$1.idc.c $1 2> build/compare/$1.err
+	@cmp $$< build/compare/$1.idc.c && echo "same: $1"
+endef
+$(foreach each,$(COMPARE),$(eval $(call COMPARISON,$(each))))
 
 # The live compiler must give the same results as the C compiler.  The output is in tests/live if
 # the text of an error at the end is different.  Here each function has machine code at once.
@@ -108,8 +127,32 @@ $(TESTS:%=live-%) : live-% : all
 
 $(TESTS:%=hot-%) : hot-% : all
 	@mkdir -p build/live
-	@$(LIVE) -m 1 tests/$*.st > build/live/$*.hot 2>&1; echo "exit $$?" >> build/live/$*.hot
+	@$(LIVE) -e -m 1 tests/$*.st > build/live/$*.hot 2>&1; echo "exit $$?" >> build/live/$*.hot
 	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.hot && echo "live: $* changes to machine code"
+
+# The interpreter knows something about the functions before the optimizer makes code for them.
+
+$(TESTS:%=optimize-%) : optimize-% : all
+	@mkdir -p build/optimizer
+	@for calls in 2 3 7 30; do $(LIVE) -e -m $$calls tests/$*.st > build/optimizer/$*.out 2>&1; echo "exit $$?" >> build/optimizer/$*.out; \
+	  diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/optimizer/$*.out || exit 1; done; echo "optimized: $*"
+
+# Guesses that become wrong, random programs, and the compiler.
+
+optimize-guesses : all
+	@mkdir -p build/optimizer
+	@for mode in -n "-m 0" "-m 1" "-m 2" "-m 5" "-m 20" "-m 1000"; do \
+	  $(LIVE) -e $$mode tests/optimizer/guesses.st > build/optimizer/guesses.out 2>&1; echo "exit $$?" >> build/optimizer/guesses.out; \
+	  diff tests/optimizer/guesses.out build/optimizer/guesses.out || exit 1; done; echo "optimized: wrong guesses"
+
+$(RANDOM:%=optimize-random-%) : optimize-random-% : all
+	@mkdir -p build/optimizer
+	@PYTHONDONTWRITEBYTECODE=1 BIRNAM_PATH=build/lib $(PYTHON) tests/optimizer/compare.py $*1 $*9 $(BIRNAM) live $(PATHS) && echo "optimized: random programs $*1 to $*9"
+
+optimize-self : all
+	@mkdir -p build/optimizer
+	@$(LIVE) -e -m 400 $(PURE) $(PURE) tests/optimizer/self.st
+	@for each in $(SELF); do cmp build/optimizer/$$each.c build/lib/$$each.c || exit 1; done; echo "optimized: the compiler"
 
 # The interpreter runs all methods, or it continues methods that began in machine code.
 
@@ -172,7 +215,7 @@ build/alien/library.so : tests/alien/library.c tests/alien/library.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -shared -fPIC $< -o $@
 
-test-clibrary live-clibrary interpret-clibrary hot-clibrary image-clibrary alien-wrap : build/alien/library.so
+test-clibrary live-clibrary interpret-clibrary hot-clibrary optimize-clibrary image-clibrary alien-wrap : build/alien/library.so
 
 SEED	= 1
 
@@ -226,4 +269,5 @@ live : all
 clean :
 	rm -rf build
 
-.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code image-objects image-self alien-random alien-layout alien-wrap alien-zlib clean
+
+.PHONY : all kernel bench test test-compilers test-live test-optimizer test-images test-kernel run live optimize-guesses optimize-self live-prompt live-jolt-code live-free live-self interpret-jolt-code image-objects image-self alien-random alien-layout alien-wrap alien-zlib clean
