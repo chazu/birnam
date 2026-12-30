@@ -82,6 +82,16 @@ void bn_requestPause(struct bn_context *context)
   __atomic_store_n(&context->limit, UINTPTR_MAX, __ATOMIC_RELEASE);
 }
 
+void bn_hold(void)		{ ++bn_context()->held; }
+
+void bn_release(void)
+{
+  struct bn_context *context= bn_context();
+  if (--context->held || !context->waits) return;
+  context->waits= 0;
+  bn_requestPause(context);
+}
+
 /* The floor is one reserve higher while no overflow is in progress, so that
  * there is room to report a full stack. */
 
@@ -99,7 +109,8 @@ __attribute__((noinline)) static int slowCheck(uintptr_t here)
   if (__atomic_load_n(&context->limit, __ATOMIC_ACQUIRE) == UINTPTR_MAX)
     {
       __atomic_store_n(&context->limit, context->floor, __ATOMIC_RELEASE);
-      if (bn.pause) bn.pause();
+      if (context->held) context->waits= 1;
+      else if (bn.pause) bn.pause();
     }
   return here >= bn_context()->floor;
 }
@@ -153,7 +164,15 @@ void bn_openHome(struct bn_home *home)
   home->handlers= context->handlers;
   home->floor= context->floor;
   home->result= bn_nil;
+  home->target= 0;
+  home->isStop= 0;
   context->homes= home;
+}
+
+void bn_openStop(struct bn_home *home)
+{
+  bn_openHome(home);
+  home->isStop= 1;
 }
 
 void bn_closeHome(struct bn_home *home)			{ bn_context()->homes= home->outer; }
@@ -161,9 +180,19 @@ void bn_closeHome(struct bn_home *home)			{ bn_context()->homes= home->outer; }
 oop bn_return(struct bn_home *target, uintptr_t serial, oop value)
 {
   struct bn_context *context= bn_context();
-  struct bn_home *home= context->homes;
-  while (home && !(home == target && home->serial == serial)) home= home->outer;
+  struct bn_home *home= context->homes, *stop= 0;
+  while (home && !(home == target && home->serial == serial))
+    {
+      if (home->isStop && !stop) stop= home;
+      home= home->outer;
+    }
   if (!home) return bn_fail("deadReturn", "the method of this block has already returned", bn_nil, bn_nil);
+  if (stop)
+    {
+      stop->target= home;
+      stop->targetSerial= serial;
+      home= stop;
+    }
   context->homes= home->outer;
   context->frame= home->frame;
   context->handlers= home->handlers;
@@ -990,11 +1019,11 @@ static const struct bn_function names[]=
 
 #define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8
 
-struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0, 0, 0 };
+struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static int isStandard(void)		/* if not, compiled code must remember nothing */
 {
-  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0, 0, 0 };
+  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
   return !memcmp(&bn, &standard, offsetof(struct bn_kernel, pointers));
 }
 

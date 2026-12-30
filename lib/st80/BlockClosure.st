@@ -47,6 +47,25 @@ BlockClosure repeat			[ [true] whileTrue: [self value] ]
 
 BlockClosure handle: anError		[ ^self value: anError ]
 
+"aBlock runs after the receiver, also if a block in it returns from a method with ^.  It does not run
+ if the program ends before that, or if the receiver is in a process that never continues."
+
+BlockClosure ensure: aBlock
+{
+  struct bn_home home;
+  oop answer= 0, last= 0;
+  bn_openStop(&home);
+  if (_setjmp(home.jump))
+    {
+      last= bn_call0(v_aBlock, v_aBlock);
+      return bn_isError(last) ? last : bn_return(home.target, home.targetSerial, home.result);
+    }
+  answer= bn_call0(v_self, v_self);
+  bn_closeHome(&home);
+  last= bn_call0(v_aBlock, v_aBlock);
+  return bn_isError(last) ? last : answer;
+}
+
 BlockClosure onError: handler
 {
   struct bn_handler entry;

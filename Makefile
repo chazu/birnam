@@ -26,6 +26,8 @@ SELF	= Object OrderedCollection Parser SendNode CCodeGenerator JoltInstruction F
 # the tests that change to the interpreter, and at how many operations
 LEAVE	= language errors stop library numbers
 LAST	= 20
+# the tests that run beside another process
+PAUSE	= $(LEAVE) guesses
 # the programs that work as an image: jolt keeps an address of machine code
 IMAGES	= $(filter-out jolt,$(TESTS))
 # groups of random programs for the optimizer
@@ -42,7 +44,7 @@ test : test-compilers test-live test-optimizer test-images
 test-compilers : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%)
 
 test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code $(TESTS:%=interpret-%) $(TESTS:%=hot-%) \
-	$(LEAVE:%=leave-%) alien-random alien-layout alien-wrap alien-zlib
+	$(LEAVE:%=leave-%) $(PAUSE:%=pause-%) alien-random alien-layout alien-wrap alien-zlib
 
 test-optimizer : $(TESTS:%=optimize-%) optimize-guesses $(RANDOM:%=optimize-random-%) optimize-self
 
@@ -136,6 +138,14 @@ $(TESTS:%=optimize-%) : optimize-% : all
 	@mkdir -p build/optimizer
 	@for calls in 2 3 7 30; do $(LIVE) -e -m $$calls tests/$*.st > build/optimizer/$*.out 2>&1; echo "exit $$?" >> build/optimizer/$*.out; \
 	  diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/optimizer/$*.out || exit 1; done; echo "optimized: $*"
+
+# The processes change at each send and at each end of a loop, while another process works.
+
+$(PAUSE:%=pause-%) : pause-% : all
+	@mkdir -p build/live
+	@for mode in -n "-m 2" "-m 20"; do \
+	  $(LIVE) -e $$mode tests/live/pause.st $(or $(wildcard tests/$*.st),tests/optimizer/$*.st) > build/live/$*.pause 2>&1; echo "exit $$?" >> build/live/$*.pause; \
+	  diff $(or $(wildcard tests/live/$*.out),$(wildcard tests/$*.out),tests/optimizer/$*.out) build/live/$*.pause || exit 1; done; echo "live: $* while the processes change"
 
 # Guesses that become wrong, random programs, and the compiler.
 

@@ -144,9 +144,19 @@ These are the agreed design decisions for the new birnam. If an older document i
 
 ## Concurrency
 
-- The state of a computation is in a `bn_context`: the stack limit, the frames, the handlers and the homes of non-local returns.
-- Each send, and the end of each loop, checks the stack limit. A request to pause raises the limit, so one check serves both.
-- Stacks do not move, because C code can hold addresses in them.
+- A coroutine has a stack and a `bn_context`: the stack limit, the frames, the handlers and the homes of non-local returns. `aCoroutine transfer: value` stops the current coroutine and continues another one (`kernel/coroutine.c`). It takes about 100 ns.
+- Stacks do not move, because C code can hold addresses in them. A stack has 1 MB of address space (`bn_stackSize`), but a page uses memory only after its first use. Below the stack is a page that stops the program, for C code that uses too much.
+- The collector looks into the stack of a coroutine only if something refers to the coroutine. So a process that waits for a thing that nobody else has becomes free. Its `ensure:` blocks do not run.
+- What runs next is a decision of birnam code (`lib/st80/Process.st`). The object `Processes` is the scheduler, and a program can replace it. An image does not contain it.
+- `[ ... ] fork` starts a process. `Channel` gives objects from one process to another, and `Select` waits for the first of several things. `aProcess wait` answers the value of the block.
+- The program ends when its first process ends. If all processes wait, the first one gets the error `deadlock`.
+- If a process ends with an error and nobody waits for it, birnam prints the error.
+- `^` cannot leave a process. It answers the error `deadReturn` there.
+- Each send, and the end of each loop, checks the stack limit. A request to pause raises the limit, so one check serves both. A timer makes a request after 10 ms (`Processes timeSlice: 10`). It starts with the first process. `0` switches it off, and then a process runs until it waits.
+- So a process can stop at any send, for example between the read and the write in `n := n + 1`. If processes share an object that more than one of them changes, they must use a channel, or `Processes hold` and `release`.
+- Optimized code leaves to the interpreter for a pause at the end of a loop. So it does not write its numbers into memory in each round.
+- `aBlock ensure: another` runs the second block also when `^` leaves the first one.
+- The tests run programs while the processes change at each possible place (`Processes pauseAlways`).
 
 ## Seed
 

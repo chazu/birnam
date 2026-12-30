@@ -86,6 +86,9 @@ struct bn_kernel
   void (*pause)(void);				/* runs at a check when the limit is up; see bn_requestPause() */
   struct bn_place *(*place)(oop object, oop name);	/* the fixed place of a slot, or &bn_noPlace.  0: there are none */
   void (*flushed)(oop selector);		/* runs after bn_flush(), or 0 */
+  struct bn_stack *(*stack)(void);		/* memory for a struct bn_stack, or 0: calloc() */
+  void (*switches)(struct bn_stack *to);	/* runs before a coroutine continues on another stack, or 0 */
+  void (*switched)(void);			/* ... and after it, on that stack, or 0 */
   void (*whenFree)(void *memory, void (*action)(void *data), void *data);	/* runs action when nothing refers to memory.  0: never */
   bn_code (*hot)(oop flat, size_t position);	/* the interpreter asks for machine code, or 0; see struct bn_flat */
   uint32_t heat;				/* ... after so many calls and ends of loops */
@@ -218,6 +221,9 @@ struct bn_home					/* where a non-local return arrives */
   struct bn_handler *handlers;
   uintptr_t floor;
   oop result;
+  struct bn_home *target;			/* for bn_openStop(): where the return goes, or 0 */
+  uintptr_t targetSerial;
+  int isStop;
   jmp_buf jump;
 };
 
@@ -230,6 +236,8 @@ struct bn_context
   struct bn_handler *handlers;
   struct bn_home *homes;
   uintptr_t serial;
+  int held;					/* if not 0, a request to pause waits */
+  int waits;					/* there is such a request */
   oop pending;					/* the _error of a callback, or 0.  It answers the call of the C function */
 };
 
@@ -242,6 +250,11 @@ void bn_initContext(struct bn_context *context, void *low);
 
 int  bn_check(void);				/* false if the stack is full */
 void bn_requestPause(struct bn_context *context);
+
+/* Between these two, the current computation does not pause.  They can nest. */
+
+void bn_hold(void);
+void bn_release(void);
 
 /* frame.line= 12;  records the current line */
 
@@ -270,6 +283,51 @@ oop  bn_fullStack(void);			/* the _error */
 void bn_openHome(struct bn_home *home);
 void bn_closeHome(struct bn_home *home);
 oop  bn_return(struct bn_home *home, uintptr_t serial, oop value);
+
+/* The same for code that must run before a non-local return goes on:
+ *   bn_openStop(&home);
+ *   if (_setjmp(home.jump)) { ...;  return bn_return(home.target, home.targetSerial, home.result); } */
+
+void bn_openStop(struct bn_home *home);
+
+/* ---- coroutines ---- */
+
+/* The stack of a coroutine.  While it does not run, a collector must look into
+ * the part from pointer to base.  In free memory, pointer must be 0. */
+
+struct bn_stack
+{
+  char *low;					/* the lowest address */
+  void *volatile pointer;			/* 0 while the coroutine runs */
+  char *base;					/* the first address above the stack */
+};
+
+enum { bn_new, bn_stopped, bn_running, bn_ended };
+
+struct bn_coroutine				/* the payload of _coroutine */
+{
+  struct bn_context context;
+  struct bn_stack *stack;			/* 0 before the start and after the end */
+  void *mapping;
+  void *fiber;					/* for the address sanitizer */
+  struct bn_coroutine *last;			/* the one that ran before the switch to this one */
+  oop block;
+  oop value;					/* what the next bn_transfer() to this one gives, or the answer of the block */
+  oop next;					/* it continues when this one ends.  At first: the one that started this one */
+  int state;
+};
+
+extern size_t bn_stackSize;			/* for the next coroutines, in bytes.  A page uses no memory before its first use */
+
+oop bn_coroutine(oop family, oop block);	/* the block can have a parameter: the value of the first transfer */
+oop bn_currentCoroutine(void);
+oop bn_transfer(oop to, oop value);		/* the current one stops here, until a transfer to it.  Answers the value of that */
+void bn_initCoroutines(void);
+
+/* Request a pause of the computation that runs, again and again: after so many
+ * microseconds.  0: never. */
+
+void bn_timeSlice(unsigned microseconds);
 
 void bn_printFrames(void);			/* the active calls, newest first, on stderr */
 

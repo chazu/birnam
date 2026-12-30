@@ -1,0 +1,13 @@
+0 1 2 3 4 true #ended 6 40 #deadReturn
+0 11 21 31 12 22 32 13 23 33 1 4 9 true 1 false
+100 200 300
+#doesNotUnderstand #foo #stackOverflow #deadReturn #deadlock #deadlock
+1 4 9 16 25 36 #done nil #closed #closed 3 1 nil 3 nil
+2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59
+21210 #nothing #late 7 #sent #closed
+2001000
+true
+2 1 #ensured #left 30 300 3 #outer 4 #doesNotUnderstand #bar
+error in a process: tests/processes.st:184: doesNotUnderstand: no method for this selector: foo
+end
+exit 0

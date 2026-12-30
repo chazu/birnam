@@ -487,13 +487,20 @@ FlatTranslator x_skip
 
 FlatTranslator x_check
 [
-    | limit fast |
+    | fast |
     fast := JoltLabel new.
-    limit := function load: (function load: self activeAddress offset: self contextOffset) offset: self limitOffset.
-    self add: (BRNZ if: (GEI4 lhs: self activeAddress rhs: (SHRU4 lhs: limit rhs: (self integer: 1))) to: fast);
+    self ifNoRequest: fast;
 	 add: (self call: 'bn_check' with: #()) dropped;
 	 add: fast
 ]
+
+FlatTranslator ifNoRequest: aLabel
+[
+    | limit |
+    limit := function load: (function load: self activeAddress offset: self contextOffset) offset: self limitOffset.
+    self add: (BRNZ if: (GEI4 lhs: self activeAddress rhs: (SHRU4 lhs: limit rhs: (self integer: 1))) to: aLabel)
+]
+
 FlatTranslator x_return	[ self returnValue: self nextValue ]
 
 FlatTranslator x_returnHome

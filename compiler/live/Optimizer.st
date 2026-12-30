@@ -290,6 +290,7 @@ OptFlat flow: aSet		[ ^name == #returnHome ifTrue: [ByteArray new: aSet size] if
 
 OptFlat run: opt
 [
+    name == #check ifTrue: [^opt checkRequest: self].
     name == #jolt
 	ifTrue:  [reads do: [:l | opt store: l]]
 	ifFalse: [reads do: [:l | opt box: l]].
@@ -301,7 +302,6 @@ OptFlat run: opt
     self canRunOtherCode ifTrue: [opt forget].
     writes do: [:l | opt newObject: l].
     name == #returnHome ifTrue: [^opt beUnreachable].
-    name == #check ifTrue: [^self].
     (name == #openHome) ifTrue: [^opt checkStart: self].
     self canRunOtherCode ifTrue: [opt checkVersion: self]
 ]
@@ -1653,6 +1653,18 @@ FlatOptimizer checkVersion: anInstruction
     after := self instructionAt: index + 1.
     (after isNil or: [after isReturn]) ifTrue: [^self].
     self exitIfOld: (self exitAt: anInstruction next in: anInstruction scope live: after live line: anInstruction line guess: nil)
+]
+
+"A pause can run other code, so the interpreter makes it."
+
+FlatOptimizer checkRequest: anInstruction
+[
+    | go |
+    isEmitting ifFalse: [^self].
+    go := JoltLabel new.
+    self ifNoRequest: go;
+	 add: (BRA to: (self exitAt: anInstruction position in: anInstruction scope live: anInstruction live line: anInstruction line guess: nil));
+	 add: go
 ]
 
 "At the start of the function.  The home is open."

@@ -43,6 +43,7 @@ int main(int argc, char **argv)
   bn_init();
   bn_initObjects();
   bn_initValues();
+  bn_initCoroutines();
   bn_initImages();
   arguments= bn_vector((size_t)argc - 1, 0);
   for (int i= 1;  i < argc;  ++i) ((struct bn_vector *)arguments)->elements[i - 1]= bn_text(argv[i], strlen(argv[i]));

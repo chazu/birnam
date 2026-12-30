@@ -277,7 +277,9 @@ LiveSystem machineCodeAfter: anInteger
     if (isBusy || bn_stackLeft() < 1 << 18) return 0;
     isBusy= 1;
     context->handlers= 0;
+    bn_hold();
     answer= bn.send1(bn_intern("_codeAt:"), ((struct bn_flat *)flat)->owner, bn_integer((int64_t)position));
+    bn_release();
     context->handlers= handlers;
     isBusy= 0;
     return bn_isInteger(answer) ? (bn_code)(intptr_t)bn_integerValue(answer) : 0;

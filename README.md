@@ -50,6 +50,12 @@ Then its functions, constants and types are messages. `tests/alien/zlib.st` is a
     > Zlib z_stream new
     struct z_stream_s at 0x... (next_in: nil avail_in: 0 ...)
 
+Processes are cheap, and channels connect them:
+
+    > c := Channel new
+    > [ 1 to: 5 do: [:i | c send: i * i].  c close ] fork
+    > c do: [:x | x println]
+
 An image keeps the state of the system in a shared library:
 
     > { import: Image }

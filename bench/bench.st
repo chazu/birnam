@@ -14,6 +14,9 @@ Bench sum: aCollection	[ | s | s := 0. aCollection do: [:each | s := s + each]. 
 Bench tree: d		[ self := self new. d > 0 ifTrue: [left := Bench tree: d - 1. right := Bench tree: d - 1] ]
 Bench count		[ ^left isNil ifTrue: [1] ifFalse: [left count + right count + 1] ]
 
+Bench channel: k	[ | c s | c := Channel new. [1 to: k do: [:i | c send: i]. c close] fork. s := 0. c do: [:i | s := s + i]. ^s ]
+Bench forks: k		[ | c s | c := Channel new. 1 to: k do: [:i | [c send: i] fork]. s := 0. 1 to: k do: [:i | s := s + c receive]. ^s ]
+
 Bench milliseconds	{ (return ((extern bn_integer) (/ ((extern clock)) 1000))) }
 
 Bench time: name do: aBlock
@@ -35,4 +38,6 @@ Bench time: name do: aBlock
     b time: 'blocks 10k x 100' do: [| k | k := 0. [k < 10000] whileTrue: [b blocks: 100. k := k + 1]].
     b time: 'do: 10k x 100' do: [| k c | c := OrderedCollection new. 1 to: 100 do: [:i | c add: i]. k := 0. [k < 10000] whileTrue: [b sum: c. k := k + 1]].
     b time: 'tree 16' do: [(Bench tree: 16) count].
+    b time: 'channel 100k' do: [b channel: 100000].
+    b time: 'fork 10k' do: [b forks: 10000].
 ]

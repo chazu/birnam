@@ -431,6 +431,102 @@ static void GC_gcollect(void)		{ }
 
 static void collect(void)		{ GC_gcollect(); }
 
+/* ---- coroutines ---- */
+
+static oop transfer(oop to, oop value)		{ return send1("transfer:", to, value); }
+static oop onStack(bn_method1 method)		{ return send1("on:", bn_import("_coroutine"), bn_closure1(method, 0)); }
+static oop back(oop value)			{ return transfer(send("next", bn_currentCoroutine()), value); }
+
+static oop adds(oop closure, oop self, oop a)	/* answers the sum of all numbers that it got */
+{
+  int64_t sum= bn_integerValue(a);
+  while ((a= back(bn_integer(sum))) != bn_nil) sum += bn_integerValue(a);
+  return bn_integer(sum * 1000);
+}
+
+static oop ends(oop closure, oop self, oop a)	{ return bn_integer(5); }
+static oop fails(oop closure, oop self, oop a)	{ return send("noSuchMethod", back(a)); }
+static oop fills(oop closure, oop self, oop a)	{ back(a);  return send("forever", bn_import("Filled")); }
+
+static oop keeps(oop closure, oop self, oop a)	/* only this stack has the address of a new object */
+{
+  oop kept= bn_text("only the stack knows this", 25);
+  double x= 1.5, y= 2.5;
+  while (back(kept) != bn_nil) { x += y;  y += x; }
+  return x > y ? kept : bn_integer(*((struct bn_selector *)kept)->elements);
+}
+
+static int leaves;
+static oop leaving(oop closure, oop self, oop a)
+{
+  struct bn_home home;
+  bn_openHome(&home);
+  if (_setjmp(home.jump)) { ++leaves;  return home.result; }
+  back(a);
+  return bn_return(&home, home.serial, s("left"));
+}
+
+static int freed;
+static void countFree(void *data)		{ ++freed; }
+
+static void testCoroutines(void)
+{
+  oop first= bn_currentCoroutine(), a= onStack(adds), b= onStack(adds), kept= 0, filled= send("_delegated", bn_import("Object"));
+  check(bn_integerValue(transfer(a, bn_integer(3))) == 3 && bn_integerValue(transfer(b, bn_integer(10))) == 10, "two coroutines start");
+  check(bn_integerValue(transfer(a, bn_integer(4))) == 7 && bn_integerValue(transfer(b, bn_integer(1))) == 11, "each has its variables");
+  check(send("current", a) == first && send("isStopped", a) == bn_true && send("isEnded", a) == bn_false, "and stops at its transfer");
+  check(bn_integerValue(transfer(a, bn_nil)) == 7000 && send("isEnded", a) == bn_true, "the answer of the block goes to the next one");
+  check(isKind(transfer(a, bn_nil), "ended"), "an ended coroutine cannot continue");
+  check(transfer(first, bn_true) == bn_true, "a transfer to the current coroutine answers the value");
+  check(bn_integerValue(transfer(b, bn_nil)) == 11000, "the other one ends too");
+  check(isKind(bn_transfer(bn_nil, bn_nil), "wrongType"), "only a coroutine can continue");
+  a= onStack(fails);
+  transfer(a, bn_nil);
+  check(isKind(transfer(a, bn_nil), "doesNotUnderstand"), "an error is the answer");
+  bn_export("Filled", filled);
+  define(filled, "forever", bn_closure0(forever, 0));
+  a= onStack(fills);
+  transfer(a, bn_nil);
+  check(isKind(transfer(a, bn_nil), "stackOverflow"), "a full stack is an error in a coroutine");
+  check(isKind(send("forever", filled), "stackOverflow"), "and the other stacks have their own limit");
+  a= onStack(leaving);
+  b= onStack(leaving);
+  transfer(a, bn_nil);
+  transfer(b, bn_nil);
+  check(transfer(a, bn_nil) == s("left") && transfer(b, bn_nil) == s("left") && leaves == 2, "each has its homes");
+  a= onStack(ends);
+  b= onStack(adds);
+  send1("next:", a, b);
+  check(bn_integerValue(transfer(a, bn_nil)) == 5 && send("isEnded", a) == bn_true, "a new coroutine can be the next one");
+  check(bn_integerValue(transfer(b, bn_integer(2))) == 7, "and it continues");
+  kept= onStack(keeps);
+  transfer(kept, bn_nil);
+  for (int i= 0;  i < 3000;  ++i)
+    {
+      a= onStack(keeps);
+      if (bn.whenFree) bn.whenFree((oop *)a - 1, countFree, 0);
+      transfer(a, bn_nil);			/* most of them never continue */
+      if (i % 3 == 0) transfer(a, bn_nil);
+      if (i % 500 == 0) { collect();  transfer(kept, bn_true); }
+    }
+  collect();
+  check(bn_integerValue(transfer(kept, bn_nil)) == 'o', "a collection looks into the stacks");
+#ifndef NO_COLLECTOR
+  check(freed > 2900, "a coroutine that nothing can continue becomes free");
+#endif
+}
+
+static void measureCoroutines(void)
+{
+  long n= 5000000;
+  oop a= onStack(adds), one= bn_integer(1), sum= 0;
+  clock_t start= clock();
+  bn_transfer(a, one);
+  for (long i= 1;  i < n;  ++i) sum= bn_transfer(a, one);
+  printf("%.1f ns  a transfer\n", (double)(clock() - start) * 1e9 / CLOCKS_PER_SEC / (double)(2 * n));
+  check(bn_integerValue(sum) == n, "all transfers arrive");
+}
+
 int main(int argc, char **argv)
 {
   if (argc < 2) return 2;
@@ -440,6 +536,7 @@ int main(int argc, char **argv)
   bn_init();
   bn_initObjects();
   bn_initValues();
+  bn_initCoroutines();
   testKernel();
   testLookup();
   testReplaceSend();
@@ -453,12 +550,14 @@ int main(int argc, char **argv)
   check(isKind(bn_load("./none.so"), "cannotLoad"), "a missing module is an error");
   check(isKind(bn_require("none"), "cannotLoad") && isKind(bn_require("none"), "cannotLoad"), "a missing module is not marked as loaded");
   testValues();
+  testCoroutines();
   collect();
   check(send("answer", bn_import("Loaded")) == s("from the library"), "a module's objects survive collection");
 #ifndef NO_COLLECTOR
   check(GC_get_gc_no() > 3 && GC_get_heap_size() < 100000000, "the collector runs and frees memory");
 #endif
   if (argc > 2) measure();
+  if (argc > 2) measureCoroutines();
   printf("%d checks, %d failures\n", checks, failures);
   return !!failures;
 }

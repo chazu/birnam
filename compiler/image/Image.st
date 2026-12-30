@@ -42,7 +42,7 @@ Image : Object (
 
 "These names belong to one process.  An image never has their values."
 
-ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveHeat'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; yourself ]
+ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveHeat'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; add: 'Processes'; yourself ]
 
 Image initialize
 [
