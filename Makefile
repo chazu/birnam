@@ -1,10 +1,5 @@
-# make		the kernel, the library and the birnam command, in build/
-# make test	all tests.  Its parts: make test-compilers, test-live, test-optimizer, test-images,
-#		test-live-kernel
-# make test-races	several threads with the thread sanitizer of the C compiler.  make test does not run it
-# make run FILE=x.st
-# make live	the prompt
-# make bench	times of some small programs
+# make help lists the targets.  It prints the lines in this file that start with two number signs:
+# "## TARGET: text" stands directly above the rule of the target, and "##@ text" is a heading.
 
 OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
@@ -36,34 +31,80 @@ IMAGES	= $(filter-out jolt,$(TESTS))
 RANDOM	= 1 2 3 4
 REJECT	= $(patsubst tests/reject/%.st,%,$(wildcard tests/reject/*.st))
 
+##@ Build
+
+## all: the kernel, the library and the birnam command, in build/ (the default)
 all : $(LIBS) kernel
 
+## kernel: only the kernel
 kernel :
 	$(MAKE) -C kernel all
 
+## clean: remove build/
+clean :
+	rm -rf build
+
+## help: this list
+help :
+	@echo "usage: make [-j4] [TARGET]"
+	@awk '/^##@ / { printf "\n%s\n", substr($$0, 5) } \
+	  /^## / { line= substr($$0, 4);  at= index(line, ": ");  printf "  %-22s %s\n", substr(line, 1, at - 1), substr(line, at + 2) }' $(firstword $(MAKEFILE_LIST))
+	@echo; echo "NAME is one of: $(TESTS)"
+
+##@ Use
+
+## live: the prompt
+live : all
+	@$(LIVE)
+
+## run FILE=x.st: compile a program to C, and run it
+run : all
+	@mkdir -p build/run
+	@$(BNC) $(FILE) -o build/run/$(basename $(notdir $(FILE))).c
+	@$(CC) $(CFLAGS) $(SHARED) build/run/$(basename $(notdir $(FILE))).c -lm -o build/run/$(basename $(notdir $(FILE))).so
+	@BIRNAM_PATH=build/lib:build/run $(BIRNAM) $(basename $(notdir $(FILE)))
+
+## bench: times of some small programs
+bench : all
+	@echo "normal";  $(LIVE) bench/bench.st
+	@echo "machine code at once";  $(LIVE) -m 0 bench/bench.st
+	@echo "interpreter";  $(LIVE) -n bench/bench.st
+
+##@ Tests
+
+## test: all tests except test-races
 test : test-compilers test-live test-optimizer test-images test-live-kernel
 
+## test-compilers: the kernel, compiled programs, and both compilers against each other
 test-compilers : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%)
 
+## test-live: the live compiler, the interpreter, the prompt and C libraries
 test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-definitions live-free live-self interpret-jolt-code $(TESTS:%=interpret-%) $(TESTS:%=hot-%) \
 	$(LEAVE:%=leave-%) $(PAUSE:%=pause-%) alien-random alien-layout alien-wrap alien-zlib
 
+## test-optimizer: the optimizer, also with random programs
 test-optimizer : $(TESTS:%=optimize-%) optimize-guesses $(RANDOM:%=optimize-random-%) optimize-self
 
+## test-images: images
 test-images : $(IMAGES:%=image-%) image-objects image-self
 
+## test-live-kernel: the same programs on the kernel in birnam
 test-live-kernel : $(TESTS:%=kernel-%) kernel-changes kernel-image kernel-random kernel-self
 
 # The machine code of the live compiler and the libraries do not tell the sanitizer what they do.
 
+## test-races: several threads, with the thread sanitizer of the C compiler
 test-races : all build/tests/threads.so
 	$(MAKE) -C kernel all SAN=thread
 	@for mode in threads "live $(PATHS) -n tests/threads.st" "live $(PATHS) -m 20 tests/threads.st"; do \
 	  TSAN_OPTIONS=report_mutex_bugs=0 BIRNAM_PATH=build/lib:build/tests build/kernel-thread/birnam $$mode > build/races.out 2>&1 \
 	    || { grep -A12 "^WARNING" build/races.out | head -40; exit 1; }; echo "no races: $$mode"; done
 
+## test-kernel: the C kernel
 test-kernel : kernel
 	$(MAKE) -C kernel test
+
+##@ One test
 
 .SECONDARY :
 
@@ -100,12 +141,14 @@ build/%.so : build/%.c kernel/bn.h
 
 # The expected output is in tests/NAME.out, with the exit status at the end.
 
+## test-NAME: tests/NAME.st, compiled to C
 $(TESTS:%=test-%) : test-% : build/tests/%.so all
 	@BIRNAM_PATH=build/lib:build/tests $(BIRNAM) $* > build/tests/$*.out 2>&1; echo "exit $$?" >> build/tests/$*.out
 	@diff tests/$*.out build/tests/$*.out && echo "ok: $*"
 
 # Both compilers must reject these, with the message in tests/reject/NAME.out.
 
+## reject-X: both compilers reject tests/reject/X.st
 $(REJECT:%=reject-%) : reject-% : all
 	@mkdir -p build/tests
 	@if $(BNC) tests/reject/$*.st > /dev/null 2> build/tests/$*.err; then echo "FAIL: $* compiled"; exit 1; fi
@@ -121,6 +164,7 @@ build/compare/tests/compare/%.bnc.c : tests/compare/% $(wildcard compiler/bnc/*.
 	@mkdir -p $(@D)
 	@$(BNC) $< -o $@ 2> $@.err
 
+## compare-FILE: both compilers write the same C for a source file, for example compare-tests/errors.st
 define COMPARISON
 compare-$1 : $(call bncOutput,$1) all
 	@mkdir -p build/compare/$(dir $1)
@@ -132,6 +176,7 @@ $(foreach each,$(COMPARE),$(eval $(call COMPARISON,$(each))))
 # The live compiler must give the same results as the C compiler.  The output is in tests/live if
 # the text of an error at the end is different.  Here each function has machine code at once.
 
+## live-NAME: machine code at once
 $(TESTS:%=live-%) : live-% : all
 	@mkdir -p build/live
 	@$(LIVE) -m 0 tests/$*.st > build/live/$*.out 2>&1; echo "exit $$?" >> build/live/$*.out
@@ -139,6 +184,7 @@ $(TESTS:%=live-%) : live-% : all
 
 # Each function gets machine code after its first call, and each loop after its first round.
 
+## hot-NAME: machine code after one call
 $(TESTS:%=hot-%) : hot-% : all
 	@mkdir -p build/live
 	@$(LIVE) -e -m 1 tests/$*.st > build/live/$*.hot 2>&1; echo "exit $$?" >> build/live/$*.hot
@@ -146,6 +192,7 @@ $(TESTS:%=hot-%) : hot-% : all
 
 # The interpreter knows something about the functions before the optimizer makes code for them.
 
+## optimize-NAME: the optimizer after 2, 3, 7 and 30 calls
 $(TESTS:%=optimize-%) : optimize-% : all
 	@mkdir -p build/optimizer
 	@for calls in 2 3 7 30; do $(LIVE) -e -m $$calls tests/$*.st > build/optimizer/$*.out 2>&1; echo "exit $$?" >> build/optimizer/$*.out; \
@@ -178,6 +225,7 @@ optimize-self : all
 
 # The interpreter runs all methods, or it continues methods that began in machine code.
 
+## interpret-NAME: only the interpreter
 $(TESTS:%=interpret-%) : interpret-% : all
 	@mkdir -p build/live
 	@$(LIVE) -n tests/$*.st > build/live/$*.int 2>&1; echo "exit $$?" >> build/live/$*.int
@@ -187,6 +235,7 @@ $(LEAVE:%=leave-%) : leave-% : all
 	@mkdir -p build/live
 	@tests/live/leave.sh "$(LIVE)" $(or $(wildcard tests/live/$*.out),tests/$*.out) tests/$*.st $* $(LAST)
 
+## live-prompt: the prompt, with the input tests/live/prompt.in
 live-prompt : all
 	@mkdir -p build/live
 	@$(LIVE) -m 0 -I tests/live < tests/live/prompt.in > build/live/prompt.out 2>&1; echo "exit $$?" >> build/live/prompt.out
@@ -216,6 +265,7 @@ interpret-jolt-code : all
 # birnam save writes a program to an image, and birnam runs it.  Then images of objects of all kinds:
 # make.st writes one, and the others load it in new processes.
 
+## image-NAME: an image of the program (not jolt)
 $(IMAGES:%=image-%) : image-% : all
 	@mkdir -p build/image
 	@BIRNAM_PATH=build/lib $(BIRNAM) save $(PATHS) -o build/image/run_$* tests/$*.st
@@ -247,6 +297,7 @@ test-clibrary live-clibrary interpret-clibrary hot-clibrary optimize-clibrary im
 
 SEED	= 1
 
+## alien-random SEED=1: calls of C functions with random types
 alien-random : all
 	@mkdir -p build/alien
 	@PYTHONDONTWRITEBYTECODE=1 $(PYTHON) tests/alien/generate.py build/alien 80 $(SEED)
@@ -262,6 +313,7 @@ alien-wrap : all
 	@BIRNAM_PATH=build/lib $(BIRNAM) wrap -l build/alien/library -o build/alien/Wrapped.st -c -Itests/alien library.h
 	@$(LIVE) -I build/alien tests/alien/wrapped.st > build/alien/wrapped.out && diff tests/alien/wrapped.out build/alien/wrapped.out && echo "alien: a module from a header"
 
+## alien-zlib: a module for zlib
 alien-zlib : all
 	@mkdir -p build/alien
 	@if echo '#include <zlib.h>' | $(CC) -E - > /dev/null 2>&1; then \
@@ -271,21 +323,15 @@ alien-zlib : all
 
 # The compiler replaces its own methods two times, and then compiles some files.
 
+## live-self: the compiler replaces itself while it runs
 live-self : all
 	@mkdir -p build/live
 	@$(LIVE) $(PURE) $(PURE) tests/live/self.st
 	@for each in $(SELF); do cmp build/live/$$each.c build/lib/$$each.c || exit 1; done; echo "live: the compiler replaced itself"
 
-run : all
-	@mkdir -p build/run
-	@$(BNC) $(FILE) -o build/run/$(basename $(notdir $(FILE))).c
-	@$(CC) $(CFLAGS) $(SHARED) build/run/$(basename $(notdir $(FILE))).c -lm -o build/run/$(basename $(notdir $(FILE))).so
-	@BIRNAM_PATH=build/lib:build/run $(BIRNAM) $(basename $(notdir $(FILE)))
-
-# times of some small programs
-
 # The kernel in birnam replaces the functions of the C kernel before the program starts.
 
+## kernel-NAME: on the kernel in birnam
 $(TESTS:%=kernel-%) : kernel-% : all
 	@mkdir -p build/kernel-live
 	@for mode in -n "-m 0" "-m 20" "-m 1000"; do \
@@ -311,18 +357,4 @@ kernel-self : live-self
 	@$(LIVE) kernel/live/Kernel.st $(PURE) $(PURE) tests/live/self.st
 	@for each in $(SELF); do cmp build/live/$$each.c build/lib/$$each.c || exit 1; done; echo "kernel in birnam: the compiler"
 
-bench : all
-	@echo "normal";  $(LIVE) bench/bench.st
-	@echo "machine code at once";  $(LIVE) -m 0 bench/bench.st
-	@echo "interpreter";  $(LIVE) -n bench/bench.st
-
-# the prompt
-
-live : all
-	@$(LIVE)
-
-clean :
-	rm -rf build
-
-
-.PHONY : all kernel bench test test-compilers test-live test-optimizer test-images test-kernel run live optimize-guesses optimize-self live-prompt live-jolt-code live-definitions live-free live-self interpret-jolt-code image-objects image-self test-live-kernel kernel-changes kernel-image kernel-random kernel-self alien-random alien-layout alien-wrap alien-zlib clean
+.PHONY : all help kernel bench test test-races test-compilers test-live test-optimizer test-images test-kernel run live optimize-guesses optimize-self live-prompt live-jolt-code live-definitions live-free live-self interpret-jolt-code image-objects image-self test-live-kernel kernel-changes kernel-image kernel-random kernel-self alien-random alien-layout alien-wrap alien-zlib clean

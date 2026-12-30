@@ -7,6 +7,7 @@ A live, prototype-based language on a small object kernel.
     make run FILE=program.st    compile and run one program
     make live                   the prompt
     make bench                  times of some small programs
+    make help                   all targets
 
 You need a C compiler, GNU make and Python 3 (tested with 3.14).
 
