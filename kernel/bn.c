@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { cacheSize= 1024, collects= -1, initialBindings= 4, reserve= 64 * 1024 };
 
@@ -18,6 +19,7 @@ static oop objectVtable, selectorVtable, assocVtable, closureVtable, vectorVtabl
 static oop s_lookup_for_, s_methodAt_put_, s_doesNotUnderstand_, s_handle_;
 static oop selectorTable;	/* a vtable whose bindings are selectors, sorted by name */
 static oop globalTable;		/* a vtable whose bindings are { selector, value } */
+static oop moduleTable;		/* a vtable whose bindings are { name of a loaded module, true } */
 static oop defaultLookup;	/* the only lookup whose answers go to the cache */
 
 static struct bn_selector *asSelector(oop object)	{ return (struct bn_selector *)object; }
@@ -38,7 +40,7 @@ int bn_isKindOf(oop object, oop family)
   return vtable == family;
 }
 
-const char *bn_string(oop selector)			{ return asSelector(selector)->elements; }
+const char *bn_name(oop selector)			{ return asSelector(selector)->elements; }
 
 /* ---- the state of one computation ---- */
 
@@ -324,6 +326,13 @@ static oop *findKey(oop table, oop key)			/* the place of the assoc, or 0 */
   return 0;
 }
 
+static void removeAt(oop table, oop *assoc)
+{
+  oop *end= asVector(asVtable(table)->bindings)->elements + asVtable(table)->tally--;
+  memmove(assoc, assoc + 1, (size_t)(end - assoc - 1) * sizeof(oop));
+  end[-1]= bn_nil;
+}
+
 oop bn_intern(const char *string)
 {
   oop *selectors= asVector(asVtable(selectorTable)->bindings)->elements;
@@ -332,7 +341,7 @@ oop bn_intern(const char *string)
   while (low < high)
     {
       size_t mid= (low + high) / 2;
-      int order= strcmp(bn_string(selectors[mid]), string);
+      int order= strcmp(bn_name(selectors[mid]), string);
       if (!order) return selectors[mid];
       if (order < 0) low= mid + 1;  else high= mid;
     }
@@ -355,6 +364,30 @@ oop bn_import(const char *name)
 {
   oop key= bn_intern(name), *assoc= findKey(globalTable, key);
   return assoc ? asAssoc(*assoc)->value : bn_fail("undefinedName", "no value has this name", key, bn_nil);
+}
+
+oop bn_global(const char *name)
+{
+  oop key= bn_intern(name), *assoc= findKey(globalTable, key);
+  return assoc ? *assoc : bn_fail("undefinedName", "no value has this name", key, bn_nil);
+}
+
+oop bn_declare(const char *name)
+{
+  if (!findKey(globalTable, bn_intern(name))) bn_export(name, bn_nil);
+  return bn_global(name);
+}
+
+const char *bn_familyName(oop object)
+{
+  struct bn_vtable *table= asVtable(globalTable);
+  for (oop vtable= bn_vtable(object);  vtable && vtable != bn_nil;  vtable= asVtable(vtable)->delegate)
+    for (size_t i= 0;  i < table->tally;  ++i)
+      {
+	struct bn_assoc *global= asAssoc(asVector(table->bindings)->elements[i]);
+	if (bn_vtable(global->value) == vtable) return bn_name(global->key);
+      }
+  return "?";
 }
 
 /* ---- lookup ---- */
@@ -392,9 +425,9 @@ static oop vtable__lookup_for_(oop closure, oop self, oop selector, oop receiver
  * that an entry is valid without a second test, a new #lookup:for: clears the
  * whole cache. */
 
-static oop find(oop selector, oop receiver)		/* a _closure, nil, or an _error */
+static oop find(oop selector, oop vtable, oop receiver)	/* a _closure, nil, or an _error */
 {
-  oop vtable= bn_vtable(receiver), lookup= 0, found= 0;
+  oop lookup= 0, found= 0;
   struct entry *entry= cacheEntry(vtable, selector);
   if (entry->vtable == vtable && entry->selector == selector) return entry->closure;
   lookup= search(bn_vtable(vtable), s_lookup_for_);
@@ -404,6 +437,7 @@ static oop find(oop selector, oop receiver)		/* a _closure, nil, or an _error */
       if (found != bn_nil) *entry= (struct entry){ vtable, selector, found };
       return found;
     }
+  if (lookup == bn_nil) return bn_nil;		/* vtable is nil: the end of the chain */
   found= bn_call2(lookup, vtable, selector, receiver);
   if (found == bn_nil || bn_isError(found) || bn_isKindOf(found, closureVtable)) return found;
   return wrongType("lookup:for: must answer a _closure or nil", vtable);
@@ -412,7 +446,7 @@ static oop find(oop selector, oop receiver)		/* a _closure, nil, or an _error */
 /* #doesNotUnderstand: answers a closure to call in place of the missing
  * method (it receives the original arguments), or bn_retry. */
 
-static oop bind(oop selector, oop receiver)
+static inline __attribute__((always_inline)) oop bindFrom(oop selector, oop vtable, oop receiver)
 {
   if (!check())
     {
@@ -428,7 +462,7 @@ static oop bind(oop selector, oop receiver)
   if (!receiver) return bn_answering(bn_fail("noObject", "the receiver is the word 0", selector, bn_nil));
   for (;;)
     {
-      oop closure= find(selector, receiver);
+      oop closure= find(selector, vtable, receiver);
       if (closure == bn_nil)
 	{
 	  if (selector == s_doesNotUnderstand_) stop("no method for doesNotUnderstand:", "");
@@ -440,6 +474,9 @@ static oop bind(oop selector, oop receiver)
       return bn_answering(wrongType("doesNotUnderstand: must answer a _closure", receiver));
     }
 }
+
+static oop bind(oop selector, oop receiver)			{ return bindFrom(selector, bn_vtable(receiver), receiver); }
+static oop bindIn(oop selector, oop vtable, oop receiver)	{ return bindFrom(selector, vtable, receiver); }
 
 /* ---- calls ---- */
 
@@ -574,14 +611,43 @@ static oop send8(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, 
 
 oop bn_load(const char *fileName)
 {
-  void (*init)(void)= 0;
+  oop (*module)(void)= 0;
   void *library= dlopen(fileName, RTLD_NOW | RTLD_LOCAL), *address= 0;
   if (!library) return bn_fail("cannotLoad", dlerror(), bn_intern(fileName), bn_nil);
   address= dlsym(library, "bn_module");
   if (!address) return bn_fail("cannotLoad", "the library has no bn_module()", bn_intern(fileName), bn_nil);
-  memcpy(&init, &address, sizeof(init));	/* ISO C has no cast from void * to a function pointer */
-  init();
-  return bn_true;
+  memcpy(&module, &address, sizeof(module));	/* ISO C has no cast from void * to a function pointer */
+  return module();
+}
+
+oop bn_require(const char *name)
+{
+  const char *path= getenv("BIRNAM_PATH");
+  oop key= bn_intern(name), *assoc= findKey(moduleTable, key), answer= 0;
+  if (assoc) return bn_true;
+  if (!path || !*path) path= ".";
+  while (*path)
+    {
+      int length= (int)strcspn(path, ":");
+      size_t size= (size_t)length + strlen(name) + sizeof("/.so");
+      char *fileName= bn_bytes(size);
+      snprintf(fileName, size, "%.*s/%s.so", length, path, name);
+      if (!access(fileName, R_OK))
+	{
+	  /* the entry is there before the module runs, because imports can be circular */
+	  insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(key, bn_true));
+	  answer= bn_load(fileName);
+	  if (bn_isError(answer))
+	    {
+	      assoc= findKey(moduleTable, key);
+	      removeAt(moduleTable, assoc);
+	    }
+	  return answer;
+	}
+      path += length;
+      if (*path) ++path;
+    }
+  return bn_fail("cannotLoad", "no module in BIRNAM_PATH has this name", key, bn_nil);
 }
 
 /* ---- the kernel's methods ---- */
@@ -652,18 +718,16 @@ static oop vtable__methodAt_put_(oop closure, oop self, oop selector, oop method
 
 static oop vtable___removeMethod_(oop closure, oop self, oop selector)
 {
-  oop *assoc= findKey(self, selector), *end= 0;
+  oop *assoc= findKey(self, selector);
   if (!assoc) return bn_fail("undefinedName", "this vtable has no method for the selector", selector, self);
-  end= asVector(asVtable(self)->bindings)->elements + asVtable(self)->tally--;
-  memmove(assoc, assoc + 1, (size_t)(end - assoc - 1) * sizeof(oop));
-  end[-1]= bn_nil;
+  removeAt(self, assoc);
   changed(selector);
   return self;
 }
 
 /* ---- start-up ---- */
 
-struct bn_kernel bn= { bind, send0, send1, send2, send3, send4, send5, send6, send7, send8, callocate, callocate, 0 };
+struct bn_kernel bn= { bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8, callocate, callocate, 0 };
 
 void bn_method(oop vtable, const char *selector, oop closure)
 {
@@ -704,6 +768,7 @@ void bn_init(void)
   errorVtable=	  newVtable(vtableVtable, objectVtable);
   selectorTable=  newVtable(vtableVtable, bn_nil);
   globalTable=	  newVtable(vtableVtable, bn_nil);
+  moduleTable=	  newVtable(vtableVtable, bn_nil);
 
   s_lookup_for_=	 bn_intern("lookup:for:");
   s_methodAt_put_=	 bn_intern("methodAt:put:");
@@ -734,8 +799,15 @@ void bn_init(void)
   bn_method(vtableVtable, "_own",		bn_closure0(vtable___own, 0));
   bn_method(vtableVtable, "_removeMethod:",	bn_closure1(vtable___removeMethod_, 0));
 
-  bn_export("_object", bn_alloc(objectVtable, 0));
-  bn_export("nil",     bn_nil);
+  bn_export("_object",	 bn_alloc(objectVtable, 0));
+  bn_export("_vtable",	 newVtable(vtableVtable, bn_nil));
+  bn_export("_selector", bn_intern(""));
+  bn_export("_assoc",	 newAssoc(bn_nil, bn_nil));
+  bn_export("_closure",	 bn_answering(bn_nil));
+  bn_export("_vector",	 bn_vector(0, 0));
+  bn_export("_error",	 bn_alloc(errorVtable, sizeof(struct bn_error)));
+  bn_export("nil",	 bn_nil);
+  *(struct bn_error *)bn_import("_error")= (struct bn_error){ bn_nil, bn_nil, bn_nil, bn_nil, 0, 0 };
   bn_true=  family("true", 0);
   bn_false= family("false", 0);
   bn_retry= family("retry", 0);

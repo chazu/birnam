@@ -298,8 +298,10 @@ static void testObjects(void)
   define(point, "_slotAt:", bn_closure1(replaceAnswer, 0));
   check(send1("_slotAt:", q, s("x")) == s("instead"), "a family can replace its storage");
   bn.send1(s("_removeMethod:"), bn_vtable(point), s("_slotAt:"));
-  r= bn_alloc(bn_delegated(bn_vtable(point)), 4 * sizeof(oop));
-  check(sizeOf(send("_slotNames", r)) == 3, "a bare vtable gets a layout from its parent");
+  r= bn_integer(5);
+  send1("_delegate:", bn_vtable(r), bn_vtable(point));
+  check(send("other", r) == s("late") && isKind(send("clone", r), "notOrdinary") && isKind(send1("_slotAt:", r, s("x")), "notOrdinary"),
+	"an integer can inherit methods, but not slots");
 }
 
 static void collect(void);
@@ -328,6 +330,26 @@ static void testMemory(void)
       ok&= send1("_slotAt:", list, s("name")) == s(name) && send1("_slotAt:", list, s("extra")) == s(name);
     }
   check(ok && list == bn_nil, "objects survive collection");
+}
+
+static oop add(oop block, oop self, oop a)
+{
+  return bn_integer(bn_integerValue(((struct bn_vector *)((struct bn_block *)block)->state)->elements[0]) + bn_integerValue(a));
+}
+
+static void testValues(void)
+{
+  oop five= bn_integer(5), block= bn_block((bn_code)add, 1, bn_nil, bn_vector(1, &five), 0, 0), a= send("_delegated", bn_import("Object"));
+  check(bn_integerValue(bn_integer(INT64_MIN)) == INT64_MIN && bn_isInteger(five) && !bn_isInteger(a), "integers");
+  check(bn_floatValue(bn_float(0.5)) == 0.5 && bn_characterValue(bn_character(65)) == 65, "floats and characters");
+  check(bn_integerValue(send1("value:", block, bn_integer(2))) == 7, "a block uses its state");
+  check(isKind(send("value", block), "wrongArgumentCount"), "a block checks the number of arguments");
+  bn_method(bn_vtable(a), "plus5:", block);
+  check(bn_integerValue(send1("plus5:", a, bn_integer(1))) == 6, "a block can be a method");
+  check(!strcmp(bn_familyName(five), "_integer") && !strcmp(bn_familyName(a), "Object"), "the name of a family");
+  check(((struct bn_assoc *)bn_declare("New"))->value == bn_nil, "a declared name is nil");
+  bn_export("New", five);
+  check(((struct bn_assoc *)bn_declare("New"))->value == five && bn_global("New") == bn_declare("New"), "a name keeps its place and its value");
 }
 
 static void measure(void)
@@ -361,6 +383,7 @@ int main(int argc, char **argv)
 #endif
   bn_init();
   bn_initObjects();
+  bn_initValues();
   testKernel();
   testLookup();
   testReplaceSend();
@@ -369,8 +392,10 @@ int main(int argc, char **argv)
   testControl();
   testObjects();
   testMemory();
-  check(bn_load(argv[1]) == bn_true && send("answer", bn_import("Loaded")) == s("from the library"), "a module loads");
+  check(!bn_isError(bn_load(argv[1])) && send("answer", bn_import("Loaded")) == s("from the library"), "a module loads");
   check(isKind(bn_load("./none.so"), "cannotLoad"), "a missing module is an error");
+  check(isKind(bn_require("none"), "cannotLoad") && isKind(bn_require("none"), "cannotLoad"), "a missing module is not marked as loaded");
+  testValues();
   collect();
   check(send("answer", bn_import("Loaded")) == s("from the library"), "a module's objects survive collection");
 #ifndef NO_COLLECTOR

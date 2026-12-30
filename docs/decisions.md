@@ -16,6 +16,8 @@ These are the agreed design decisions for the new birnam. If an older document i
 - The syntax is Pepsi, with small changes.
 - A definition such as `Point x [ ^x ]` is a message to `Point`. It works at a prompt and in a file. It changes the behavior that `Point` shares with its clones.
 - To define a method for one object only, send `_own` to the object first.
+- A global name is read each time, so code sees a later change of the name.
+- `super` starts the lookup above the vtable that holds the method. If the delegation changes, `super` follows it.
 - `clone` copies the slots. A clone shares the behavior of the original.
 - `{ ... }` will hold Jolt expressions. C blocks stay during the bootstrap.
 
@@ -44,6 +46,14 @@ These are the agreed design decisions for the new birnam. If an older document i
 - An error is an object that a send answers. It records its kind, the selector, the receiver and the source position.
 - A handler runs first, while the calls that led to the error are still active. It can give another answer, correct the program and try the send again, leave through a non-local return, or do nothing.
 - An error answers itself to messages that it does not understand.
+- If a statement gives an error and nothing uses the value, the block or method stops there and answers the error. At the top level, the module stops. An assignment keeps the error, so that the program can look at it: `e := x foo. e isError ifTrue: [...]`.
+- In `ifTrue:`, `whileTrue:` and similar messages, an error as the condition is the answer, and no block runs.
+
+## First compiler
+
+- `compiler/bnc` is a Python program. It is only for the bootstrap, until birnam compiles itself.
+- It writes control structures with literal blocks (`ifTrue:`, `whileTrue:`, `and:`) and `==` as C, not as sends. A later compiler must record an assumption for each of these. All other messages, also `+`, are sends.
+- A method has at most 8 parameters, or `...` for any number. An integer literal must fit in 64 bits.
 
 ## Optimization
 

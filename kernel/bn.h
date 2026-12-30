@@ -65,6 +65,7 @@ struct bn_error
 struct bn_kernel
 {
   oop (*bind)(oop selector, oop receiver);	/* answers the _closure to call, never 0 */
+  oop (*bindIn)(oop selector, oop vtable, oop receiver);	/* the same, but the search starts at vtable */
   oop (*send0)(oop selector, oop receiver);
   oop (*send1)(oop selector, oop receiver, oop a);
   oop (*send2)(oop selector, oop receiver, oop a, oop b);
@@ -99,7 +100,7 @@ void *bn_pointers(size_t size);				/* stops the program if there is no memory */
 void *bn_bytes(size_t size);
 
 oop bn_intern(const char *string);			/* the unique _selector with this name */
-const char *bn_string(oop selector);
+const char *bn_name(oop selector);
 oop bn_vector(size_t size, const oop *elements);	/* elements may be 0: filled with nil */
 
 oop bn_closure0(bn_method0 method, oop data);
@@ -118,7 +119,16 @@ void bn_method(oop vtable, const char *selector, oop closure);	/* sends #methodA
 
 oop bn_export(const char *name, oop value);
 oop bn_import(const char *name);			/* an _error if the name is not defined */
-oop bn_load(const char *fileName);			/* runs bn_module() of a shared library */
+oop bn_global(const char *name);			/* the _assoc that holds the value, or an _error */
+oop bn_declare(const char *name);			/* the same, but a new name gets the value nil */
+const char *bn_familyName(oop object);			/* the global name of the nearest prototype */
+
+/* A module is a shared library with the function  oop bn_module(void).  It
+ * answers an _error if it cannot start.  bn_require() loads NAME.so one time,
+ * from the directories in BIRNAM_PATH (separated by colons) or from ".". */
+
+oop bn_load(const char *fileName);
+oop bn_require(const char *name);
 
 /* ---- calls ---- */
 
@@ -203,6 +213,45 @@ oop  bn_fail(const char *kind, const char *message, oop selector, oop receiver);
 int  bn_isError(oop object);
 void bn_pushHandler(struct bn_handler *handler, oop object);
 void bn_popHandler(struct bn_handler *handler);
+
+/* ---- values (values.c) ---- */
+
+/* The families of literals and blocks.  A library can put them below its own
+ * prototypes with  _integer _vtable _delegate: Number _vtable. */
+
+struct bn_block					/* a block is also a _closure */
+{
+  struct bn_closure closure;
+  oop outer;					/* the block that contains this one, or nil */
+  oop state;					/* the variables that inner blocks use: a _vector or nil */
+  struct bn_home *home;				/* where ^ goes, or 0 */
+  uintptr_t serial;
+};
+
+void bn_initValues(void);
+
+oop	bn_integer(int64_t value);
+int64_t bn_integerValue(oop integer);
+int	bn_isInteger(oop object);
+oop	bn_character(int64_t value);
+int64_t bn_characterValue(oop character);
+oop	bn_float(double value);
+double	bn_floatValue(oop number);
+int	bn_isFloat(oop object);
+oop	bn_text(const char *elements, size_t size);	/* a _string.  Its payload is a struct bn_selector */
+oop	bn_byteArray(const char *elements, size_t size);
+oop	bn_block(bn_code code, int arity, oop outer, oop state, struct bn_home *home, uintptr_t serial);
+
+static inline oop bn_boolean(int value)		{ return value ? bn_true : bn_false; }
+
+/* The test of a condition: 1, 0, or -1 for an _error.  nil is false. */
+
+static inline int bn_test(oop value)
+{
+  if (value == bn_true) return 1;
+  if (value == bn_false || value == bn_nil) return 0;
+  return bn_isError(value) ? -1 : 1;
+}
 
 /* ---- ordinary objects (object.c) ---- */
 

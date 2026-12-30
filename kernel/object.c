@@ -53,14 +53,18 @@ static oop newObject(oop vtable, oop fixed)
   return object;
 }
 
-/* A vtable that came from "vtable _delegated" has no layout yet. */
+/* The layout is 0 if this file did not make the family.  An integer, for
+ * example, can delegate to Object, but its payload does not contain slots. */
 
 static struct layout *layoutOf(oop object)
 {
-  oop vtable= bn_vtable(object), parent= vtable;
-  while (!bn_isKindOf(asVtable(parent)->data, layoutVtable)) parent= asVtable(parent)->delegate;
-  if (parent != vtable) asVtable(vtable)->data= newLayout(bn_nil, asLayout(asVtable(parent)->data)->fixed);
-  return asLayout(asVtable(vtable)->data);
+  oop data= asVtable(bn_vtable(object))->data;
+  return bn_isKindOf(data, layoutVtable) ? asLayout(data) : 0;
+}
+
+static oop notOrdinary(oop object)
+{
+  return bn_fail("notOrdinary", "the payload of this object does not contain slots", bn_nil, object);
 }
 
 /* A family that delegates to this one has the slots that are added here, too. */
@@ -105,14 +109,18 @@ static oop noSlot(oop object, oop name)	{ return bn_fail("noSlot", "the object h
 
 static oop slotAt_(oop closure, oop self, oop name)
 {
-  oop *slot= place(self, name);
+  oop *slot= 0;
+  if (!layoutOf(self)) return notOrdinary(self);
+  slot= place(self, name);
   if (slot) return *slot;
   return isAdded(self, name) ? bn_nil : noSlot(self, name);
 }
 
 static oop slotAt_put_(oop closure, oop self, oop name, oop value)
 {
-  oop *slot= place(self, name);
+  oop *slot= 0;
+  if (!layoutOf(self)) return notOrdinary(self);
+  slot= place(self, name);
   if (slot) return *slot= value;
   if (!isAdded(self, name)) return noSlot(self, name);
   if (asObject(self)->extra == bn_nil) asObject(self)->extra= bn_vector(0, 0);
@@ -122,7 +130,9 @@ static oop slotAt_put_(oop closure, oop self, oop name, oop value)
 
 static oop slotNames(oop closure, oop self)
 {
-  oop names= layoutOf(self)->fixed, vtable= bn_vtable(self);
+  oop names= 0, vtable= bn_vtable(self);
+  if (!layoutOf(self)) return notOrdinary(self);
+  names= layoutOf(self)->fixed;
   for (;  vtable != bn_nil;  vtable= asVtable(vtable)->delegate)
     if (bn_isKindOf(asVtable(vtable)->data, layoutVtable))
       {
@@ -135,6 +145,7 @@ static oop slotNames(oop closure, oop self)
 static oop addSlot_(oop closure, oop self, oop name)
 {
   struct layout *layout= layoutOf(self);
+  if (!layout) return notOrdinary(self);
   if (!bn_isKindOf(name, selectorVtable)) return bn_fail("wrongType", "a slot name must be a _selector", bn_nil, name);
   if (place(self, name) || isAdded(self, name)) return bn_fail("slotExists", "the object has this slot", name, self);
   layout->added= append(layout->added, 1, &name);
@@ -143,7 +154,9 @@ static oop addSlot_(oop closure, oop self, oop name)
 
 static oop slots_(oop closure, oop self, oop names)
 {
-  oop fixed= layoutOf(self)->fixed;
+  oop fixed= 0;
+  if (!layoutOf(self)) return notOrdinary(self);
+  fixed= layoutOf(self)->fixed;
   if (!bn_isKindOf(names, vectorVtable)) return bn_fail("wrongType", "the slot names must be a _vector", bn_nil, names);
   for (size_t i= 0;  i < sizeOf(names);  ++i)
     {
@@ -165,7 +178,10 @@ static oop delegated(oop closure, oop self)		{ return slots_(closure, self, bn_v
 static oop clone(oop closure, oop self)
 {
   struct layout *layout= layoutOf(self);
-  oop copy= newObject(bn_vtable(self), layout->fixed), extra= asObject(self)->extra;
+  oop copy= 0, extra= 0;
+  if (!layout) return notOrdinary(self);
+  copy= newObject(bn_vtable(self), layout->fixed);
+  extra= asObject(self)->extra;
   memcpy(asObject(copy)->slots, asObject(self)->slots, sizeOf(layout->fixed) * sizeof(oop));
   if (extra != bn_nil) asObject(copy)->extra= append(extra, 0, 0);
   if (layout->owner == self) layout->owner= bn_nil;
@@ -177,6 +193,7 @@ static oop clone(oop closure, oop self)
 static oop own(oop closure, oop self)
 {
   struct layout *layout= layoutOf(self);
+  if (!layout) return notOrdinary(self);
   if (layout->owner != self) ((oop *)self)[-1]= newFamily(bn_vtable(self), self, layout->fixed);
   return self;
 }

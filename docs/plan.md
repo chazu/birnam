@@ -4,7 +4,7 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
 
 1. Kernel and first compiler
    - [x] C kernel in `kernel/`, with tests
-   - [ ] The Python compiler from idst writes C for this kernel
+   - [x] The Python compiler from idst writes C for this kernel
 2. Library and compiler
    - [ ] Move `st80`, and change it for `nil`, `false`, integers and slots
    - [ ] Move `idc`, until it compiles itself and gives the same output

@@ -12,9 +12,9 @@ CFLAGS	= -std=gnu11 -O2 -g -Wall -Wextra -pedantic -Werror -Wno-unused-parameter
 GCFLAGS	= -O2 -w -I$(GC)/include -DALL_INTERIOR_POINTERS -DGC_BUILTIN_ATOMIC -DNO_EXECUTE_PERMISSION -DGC_THREADS
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 LIBS	= $(if $(filter Darwin,$(OS)),,-rdynamic -ldl -lpthread)
-OBJECTS	= bn.o object.o $(if $(SAN),,collector.o gc.o)
+OBJECTS	= bn.o object.o values.o $(if $(SAN),,collector.o gc.o)
 
-all : $(OBJECTS:%=$(BUILD)/%)
+all : $(BUILD)/birnam
 
 test : $(BUILD)/test $(BUILD)/testlib.so
 	$(BUILD)/test $(BUILD)/testlib.so
@@ -31,6 +31,9 @@ $(BUILD)/gc.o : $(GC)/extra/gc.c Makefile
 	$(CC) $(GCFLAGS) -c $< -o $@
 
 $(BUILD)/test : $(BUILD)/test.o $(OBJECTS:%=$(BUILD)/%)
+	$(CC) $(CFLAGS) $^ $(LIBS) -o $@
+
+$(BUILD)/birnam : $(BUILD)/main.o $(OBJECTS:%=$(BUILD)/%)
 	$(CC) $(CFLAGS) $^ $(LIBS) -o $@
 
 $(BUILD)/testlib.so : testlib.c bn.h Makefile
