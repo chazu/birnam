@@ -2,6 +2,7 @@
 { import: FlatGenerator }
 { import: FlatTranslator }
 { import: Optimizer }
+{ import: JoltDefinitions }
 { import: Smalltalk }
 
 { include <stdio.h> }
@@ -215,10 +216,9 @@ LiveGenerator runExec: tag into: name
 LiveGenerator require: name		[ actions add: [compiler require: name] ]
 LiveGenerator include: name		[]	"the names in a C header are for C code"
 
-LiveGenerator extern: text position: aPosition
-[
-    ^compiler error: 'C code between methods needs a compiled module' at: aPosition
-]
+"The text in braces between the methods has definitions for Jolt."
+
+LiveGenerator extern: text position: aPosition	[ actions add: [compiler define: text at: aPosition] ]
 
 "A new definition of a prototype.  If only slots were added, the prototype and its clones get them."
 
@@ -409,6 +409,12 @@ LiveCompiler run: aClosure into: name
 
 LiveCompiler value		[ ^value ]
 LiveCompiler value: anObject	[ ^value := anObject ]
+
+LiveCompiler define: text at: aPosition
+[
+    self compiling: [[JoltDefinitions evaluate: text] onError: [:error | ^self error: error message asString at: aPosition]].
+    ^failure == nil ifFalse: [failure]
+]
 
 "The text of one declaration, or of statements."
 

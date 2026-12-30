@@ -155,9 +155,11 @@ static struct bn_place *findPlace(oop object, oop name)
 
 /* This is true until a method for one of the two messages changes. */
 
-long bn_slotOffset(oop vtable, oop name)
+long bn_slotOffset(oop vtable, oop name)	{ return bn.offset ? bn.offset(vtable, name) : -1; }
+
+static long offsetOf(oop vtable, oop name)
 {
-  size_t offset= bn.place == findPlace ? offsetIn(vtable, name) : NO_PLACE;
+  size_t offset= offsetIn(vtable, name);
   return offset == NO_PLACE ? -1 : (long)offset;
 }
 
@@ -365,6 +367,7 @@ void bn_initObjects(void)
   bn_method(vtable, "_slotAt:",	    standardGet= bn_closure1(slotAt_, 0));
   bn_method(vtable, "_slotAt:put:", standardPut= bn_closure2(slotAt_put_, 0));
   bn.place= findPlace;
+  bn.offset= offsetOf;
   bn.flushed= flushed;
   bn_method(vtable, "_slotNames",   bn_closure0(slotNames, 0));
   bn_method(vtable, "_addSlot:",    bn_closure1(addSlot_, 0));

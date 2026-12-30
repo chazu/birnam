@@ -26,7 +26,7 @@ _vtable
 7
 7
 prompt 33:1: nosuch: No such file or directory
-prompt 34:1: C code between methods needs a compiled module
+prompt 34:1: Jolt: this is not a definition: int
 divisionByZero: division by 0 (receiver: SmallInteger)
   lib/st80/Integer.st:33 Integer /
   lib/st80/SmallInteger.st:105 SmallInteger /

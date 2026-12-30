@@ -14,7 +14,7 @@
 #include <string.h>
 
 static oop s_object_, s_integer_, s_bytes_, s_constant_, s_pointerInto_offset_, s_function_module_, s_codeOf_, s_writeCodeOf_on_, s_isNamed_,
-  s_includes_of_, s_updateFrom_, s_loaded, s_clearPointersIn_, s_removeMethod_, s_methodAt_put_, s_delegate_;
+  s_includes_of_, s_includesMethod_, s_updateFrom_, s_loaded, s_clearPointersIn_, s_removeMethod_, s_methodAt_put_, s_delegate_;
 
 static struct bn_vector *asVector(oop object)	{ return (struct bn_vector *)object; }
 static struct bn_vtable *asVtable(oop object)	{ return (struct bn_vtable *)object; }
@@ -135,9 +135,12 @@ static oop vtable__writeOn_(oop closure, oop self, oop image)
   size_t count= 0;
   for (size_t i= 0;  i < vtable->tally;  ++i)
     {
-      oop each= asVector(vtable->bindings)->elements[i];
+      oop each= asVector(vtable->bindings)->elements[i], isIncluded= 0;
       if (isNamed && asAssoc(each)->origin == asAssoc(each)->value) continue;
       if (isNamed && bn.send2(s_includes_of_, image, asAssoc(each)->key, self) != bn_true) continue;
+      isIncluded= bn.send1(s_includesMethod_, image, asAssoc(each)->value);
+      if (bn_isError(isIncluded)) return isIncluded;
+      if (isIncluded != bn_true) continue;
       asVector(bindings)->elements[count++]= each;
     }
   INTEGER((int64_t)count);
@@ -385,6 +388,7 @@ void bn_initImages(void)
   s_writeCodeOf_on_=	  bn_intern("_writeCodeOf:on:");
   s_isNamed_=		  bn_intern("isNamed:");
   s_includes_of_=	  bn_intern("includes:of:");
+  s_includesMethod_=	  bn_intern("includesMethod:");
   s_updateFrom_=	  bn_intern("_updateFrom:");
   s_loaded=		  bn_intern("_loaded");
   s_clearPointersIn_=	  bn_intern("_clearPointersIn:");

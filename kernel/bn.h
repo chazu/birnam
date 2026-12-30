@@ -93,9 +93,29 @@ struct bn_kernel
   void (*whenFree)(void *memory, void (*action)(void *data), void *data);	/* runs action when nothing refers to memory.  0: never */
   bn_code (*hot)(oop flat, size_t position);	/* the interpreter asks for machine code, or 0; see struct bn_flat */
   uint32_t heat;				/* ... after so many calls and ends of loops */
+  struct bn_entry *(*entry)(oop vtable, oop selector);	/* the entry in the method cache, or 0 */
+  void (*flushEntries)(oop selector);		/* see bn_flushEntries() */
+  oop (*lookup)(oop vtable, oop selector);	/* see bn_lookup() */
+  long (*offset)(oop vtable, oop name);		/* see bn_slotOffset() */
+  oop (*fail)(const char *kind, const char *message, oop selector, oop receiver);
+  oop (*intern)(const char *string);
+  oop (*global)(oop name, uintptr_t make);	/* the _assoc of a global name.  If there is none: a new one, or 0 */
 };
 
 extern struct bn_kernel bn;	/* after a change of bind or a send, call bn_flush(0): compiled code remembers answers */
+
+/* Compiled code remembers answers only if bind and the sends are those of this
+ * kernel.  This makes the functions that are in bn now the correct ones.  They
+ * must call the method that bn.entry() answers, and nothing else.  With 0, no
+ * functions are correct, and compiled code remembers nothing. */
+
+void bn_acceptSends(int accept);
+
+/* The tables of the kernel are vtables whose bindings are not methods. */
+
+extern oop bn_selectorTable;			/* selectors, in the order of their names */
+extern oop bn_globalTable;			/* the _assoc of each global name */
+extern oop bn_defaultLookup;			/* the #lookup:for: whose answers go to the cache */
 
 /* Set bn.pointers and bn.bytes first, or keep the default (calloc).  A
  * collector must accept pointers one word past the start of a block. */
@@ -256,6 +276,8 @@ extern int bn_isParallel;
 
 void bn_lock(void);
 void bn_unlock(void);
+void bn_store(void *place, uintptr_t word);	/* other threads see it after all that this thread wrote before */
+void bn_change(void *place, uintptr_t word);	/* the same for a part of the kernel: nothing remembers the old word */
 
 struct bn_context *bn_context(void);
 void bn_useContext(struct bn_context *context);
@@ -287,6 +309,7 @@ static inline void bn_leave(struct bn_frame *frame)	{ frame->context->frame= fra
 int  bn_begin(struct bn_frame *frame, struct bn_methodinfo *info);	/* bn_enter() and bn_check() */
 size_t bn_stackLeft(void);			/* in bytes */
 oop  bn_fullStack(void);			/* the _error */
+oop  bn_fullStackIn(oop selector, oop receiver);	/* the same for a send */
 
 /*   struct bn_home home;
  *   bn_openHome(&home);
@@ -371,6 +394,7 @@ int64_t bn_time(void);				/* in microseconds, from any fixed start */
 int  bn_waitForProcess(int64_t until);
 void bn_signalProcess(void);
 
+_Noreturn void bn_stop(const char *message, const char *detail);	/* for a failure that cannot be a value */
 void bn_printFrames(void);			/* the active calls, newest first, on stderr */
 
 /* ---- failures ---- */

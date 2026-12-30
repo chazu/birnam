@@ -89,6 +89,10 @@ These are the agreed design decisions for the new birnam. If an older document i
 - A value in Jolt is a machine word. Jolt does not check types, so an error in Jolt code can stop the program.
 - In a method, the names of its variables and the global names are Jolt variables that hold objects. A slot is available only through messages.
 - The value of a `{ ... }` statement is ignored, also if it is an `_error`. `(return x)` leaves the method.
+- In live source, `{ ... }` between the methods holds definitions that all Jolt code can use (`compiler/jolt/JoltDefinitions.st`): `(define name value)`, `(form (name parameters...) form)` and `(method Family selector (self arguments...) forms...)`. `(package name)` puts the names of these braces into a package, and other code writes `package.name`.
+- Code reads a defined name from a word in memory each time. So a new definition of a function changes all its callers at once. A `form` is a copy in the code that uses it, so a new `form` changes only code that is compiled later.
+- The machine code of a definition never goes away, because it can still run.
+- A local variable hides a function or a `form` with the same name.
 - The assemblers are birnam code (`JoltARM64`, `JoltX86_64`). Only the memory for the code is in the kernel (`kernel/code.c`).
 
 ## Speed
@@ -124,6 +128,7 @@ These are the agreed design decisions for the new birnam. If an older document i
 - An image has the source text of the live methods. `LiveSystem sourceOf: #x in: Point` answers it.
 - Calls that run are not in an image. A block in an image has no home, so `^` in it is the error `deadReturn`.
 - A C pointer in the memory of an object is null in the image. A wrapped library opens again at the load. An image cannot contain machine code without a source: a Jolt function, or a callback that C knows. The save fails and names the object.
+- An image of all names has the texts of the definitions for Jolt, and evaluates them again at the load. It does not have a value that a program stored in a defined name later. An image of some names cannot have a method from such a definition.
 - `birnam save -o NAME FILE.st` makes a program. The definitions run at the save, and the statements of the last file run at the start.
 - An image depends on the processor, the operating system, the version of the kernel (`bn_imageVersion`) and the slots of the libraries.
 
@@ -174,9 +179,20 @@ These are the agreed design decisions for the new birnam. If an older document i
 - On 4 threads, 8 processes that only compute are 3.3 times faster than on one. Processes that only exchange objects through a channel without a buffer are 2.4 times slower, because each exchange wakes a thread.
 - `make test-races` runs the test for threads with the thread sanitizer.
 
+## The kernel in birnam
+
+- The files in `kernel/live/` are the parts of the kernel that decide something, in Jolt: the search for a method, the method cache, the sends, the messages of a vtable, slots and layouts, failures, selectors and global names. `{ import: Kernel }` puts them in the place of the C functions while the system runs. The tests run on both, and expect the same output.
+- The C kernel calls these functions through `struct bn_kernel`. `(kernel name)` connects a defined name to its member there. So a later definition of the name also changes what C code, compiled code and the interpreter use.
+- After `{ import: Kernel }`, a program can change each of these functions. For example, a new `kernel.search` can look into two parents (`tests/live/kernel.st`). The kernel lock and a flush of the cache are around each change.
+- Compiled code remembers answers only while `bind` and the sends are functions that a program accepted: `(run (kernel.accept 1))`. An accepted function must call the method that the cache has, and do nothing else. After a new definition of `bind` or a send, compiled code asks each time, and the optimizer makes no assumptions, until the program accepts the new function.
+- The answer of `kernel.search` must depend only on the vtable and the selector, because the cache keeps it.
+- Compiled programs have the same speed on both kernels, because the sites remember the answers. A send that goes through the functions is about 10 percent slower.
+- An error in one of these functions can stop the program, as in all Jolt code.
+- These parts stay C, because they talk to the operating system, the processor or the C compiler: memory and the collector, the stacks and their switch, threads, homes with `_setjmp()`, the memory for machine code, loading of libraries, the interpreter for the flat form, and `bn_call0()` to `bn_apply()` for closures that collect their arguments. The layout of the payloads is the same for both, so `bn.h` and `kernel/live/` must change together.
+
 ## Seed
 
-- The seed kernel is C. It is a start that birnam replaces later.
+- The seed kernel is C. With `compiler/bnc`, it is the way to start from nothing.
 - C output is for the seed and for portable builds. A running system compiles to machine code in memory.
 - A saved image, a log of changes and the seed are the ways back from a bad change. There is no log of changes yet.
 

@@ -42,7 +42,8 @@ Image : Object (
 
 "These names belong to one process.  An image never has their values."
 
-ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveHeat'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; add: 'Processes'; yourself ]
+ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveHeat'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; add: 'Processes';
+	add: 'JoltNames'; add: 'JoltTemplates'; add: 'JoltKept'; add: 'JoltTexts'; yourself ]
 
 Image initialize
 [
@@ -250,6 +251,14 @@ Image includes: aSelector of: aVtable
     ^only isNil or: [aSelector notNil and: [only includes: aSelector]]
 ]
 
+"A method in machine code comes from the texts of JoltDefinitions."
+
+Image includesMethod: aClosure
+[
+    (JoltMethod isDataOf: aClosure) ifFalse: [^true].
+    ^self isComplete ifTrue: [false] ifFalse: [self error: 'only an image of all names can have the definitions for Jolt']
+]
+
 Image atLoad: anObject		[ loaded add: anObject ]
 
 "---- the graph ----"
@@ -278,6 +287,7 @@ Image follow
     dataSize := 0.
     constants := Dictionary new.
     loaded := OrderedCollection new.
+    (self isComplete and: [JoltTexts notEmpty]) ifTrue: [self atLoad: JoltTextsOfImage new].
     self findNames; selectMethods.
     self addCopiesWithSlots: true; addCopiesWithSlots: false.
     index := self followFrom: 1.

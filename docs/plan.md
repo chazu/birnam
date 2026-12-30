@@ -26,7 +26,7 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Run new methods in the interpreter, and make machine code only for those that run often
    - [x] Coroutines, processes and channels on one thread
    - [x] Processes on several threads
-   - [ ] A kernel in birnam
+   - [x] A kernel in birnam: methods, cache, sends, slots, failures and names
 
 ## Use from the git history
 

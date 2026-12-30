@@ -17,6 +17,7 @@
   Changed for birnam in 2026.
 "
 
+{ import: JoltNames }
 { import: JoltFunction }
 { import: JoltReader }
 { import: IdentityDictionary }
@@ -38,7 +39,9 @@
    (extern name)	the address of a C function or a C variable
    (lambda (names...) forms...)		the address of a new function
    (send selector receiver arguments...)	a message.  The values are objects, not integers
-   (f a b)		a call of the C function at the address f"
+   (f a b)		a call of the C function at the address f
+
+ JoltDefinitions.st has the forms that define names for all Jolt code."
 
 "The names of variables, from the inner scopes to the outer ones.  A variable answers its address,
  as an instruction."
@@ -67,6 +70,7 @@ JoltCompiler : Object (
     breaks	"the labels at the ends of the loops around the current form"
     continues
     labels	"Dictionary from names"
+    package	"the text before the . in the names of its definitions, or nil"
 )
 
 JoltCompiler for: aFunction scope: aScope
@@ -83,10 +87,14 @@ JoltCompiler for: aFunction scope: aScope
 
 JoltCompiler compile: aString	[ ^self compileForm: (JoltReader read: aString) ]
 
-JoltCompiler compileForm: form
+JoltCompiler compileForm: form	[ ^self compileForm: form package: nil ]
+
+JoltCompiler compileForm: form package: aString
 [
     (form isArray and: [form size > 2 and: [form first == #lambda]]) ifFalse: [^self syntaxError: form].
-    ^(self for: JoltFunction new scope: nil) lambda: form
+    self := self for: JoltFunction new scope: nil.
+    package := aString.
+    ^self lambda: form
 ]
 
 JoltCompiler lambda: form
@@ -128,7 +136,7 @@ JoltCompiler check: form size: low to: high
 
 JoltCompiler translate: form
 [
-    | message |
+    | message template |
     form isInteger	ifTrue: [^function integer: form].
     form isSymbol	ifTrue: [^INDIRI8 lhs: (self addressOf: form)].
     form isString	ifTrue: [^function string: form].
@@ -136,7 +144,9 @@ JoltCompiler translate: form
     form first isSymbol
 	ifTrue:
 	   [message := JoltForms at: form first ifAbsent: [nil].
-	    message notNil ifTrue: [^self perform: message with: form]].
+	    message notNil ifTrue: [^self perform: message with: form].
+	    template := self find: form first in: JoltTemplates.
+	    (template notNil and: [(scope at: form first) isNil]) ifTrue: [^self translate: (template expand: form)]].
     ^self translateCall: form
 ]
 
@@ -148,10 +158,21 @@ JoltCompiler translateCall: form
 JoltCompiler value: form	[ ^self valueOf: (self translate: form) ]
 JoltCompiler valueOf: insn	[ ^insn isVoid ifTrue: [JoltBlock new add: insn; add: (function integer: 0); yourself] ifFalse: [insn] ]
 
+"A name of the package hides the same name of others.  All code can write package.name ."
+
+JoltCompiler find: name in: aDictionary
+[
+    ^aDictionary at: (self fullName: name) ifAbsent: [aDictionary at: name ifAbsent: [nil]]
+]
+
+JoltCompiler fullName: name	[ ^package isNil ifTrue: [name] ifFalse: [(package, '.', name asString) asSymbol] ]
+
 JoltCompiler addressOf: name
 [
     | variable |
     variable := scope at: name.
+    variable isNil ifTrue: [variable := self find: name in: JoltNames].
+    variable isNil ifTrue: [variable := JoltGlobal named: name].
     variable isNil ifTrue: [^self error: 'Jolt: undefined: ', name asString].
     ^variable address
 ]
@@ -402,7 +423,7 @@ JoltCompiler extern: form
 JoltCompiler function: form
 [
     | code |
-    code := (JoltCompiler for: JoltFunction new scope: nil) lambda: form.
+    code := JoltCompiler compileForm: form package: package.
     function keep: code.
     ^function integer: code address
 ]

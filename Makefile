@@ -1,5 +1,6 @@
 # make		the kernel, the library and the birnam command, in build/
-# make test	all tests.  Its parts: make test-compilers, test-live, test-optimizer, test-images
+# make test	all tests.  Its parts: make test-compilers, test-live, test-optimizer, test-images,
+#		test-live-kernel
 # make test-races	several threads with the thread sanitizer of the C compiler.  make test does not run it
 # make run FILE=x.st
 # make live	the prompt
@@ -9,7 +10,7 @@ OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 PYTHON	= python3
-PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien -I compiler/image
+PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien -I compiler/image -I kernel/live
 BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc $(PATHS)
 BIRNAM	= build/kernel/birnam
 IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc $(PATHS)
@@ -40,16 +41,18 @@ all : $(LIBS) kernel
 kernel :
 	$(MAKE) -C kernel all
 
-test : test-compilers test-live test-optimizer test-images
+test : test-compilers test-live test-optimizer test-images test-live-kernel
 
 test-compilers : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%)
 
-test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code $(TESTS:%=interpret-%) $(TESTS:%=hot-%) \
+test-live : $(TESTS:%=live-%) live-prompt live-jolt-code live-definitions live-free live-self interpret-jolt-code $(TESTS:%=interpret-%) $(TESTS:%=hot-%) \
 	$(LEAVE:%=leave-%) $(PAUSE:%=pause-%) alien-random alien-layout alien-wrap alien-zlib
 
 test-optimizer : $(TESTS:%=optimize-%) optimize-guesses $(RANDOM:%=optimize-random-%) optimize-self
 
 test-images : $(IMAGES:%=image-%) image-objects image-self
+
+test-live-kernel : $(TESTS:%=kernel-%) kernel-changes kernel-image kernel-random kernel-self
 
 # The machine code of the live compiler and the libraries do not tell the sanitizer what they do.
 
@@ -194,6 +197,12 @@ live-jolt-code : all
 	@$(LIVE) -m 0 tests/live/jolt-code.st > build/live/jolt-code.out 2>&1; echo "exit $$?" >> build/live/jolt-code.out
 	@diff tests/live/jolt-code.out build/live/jolt-code.out && echo "live: Jolt code in methods"
 
+live-definitions : all
+	@mkdir -p build/live
+	@for mode in -n "-m 0"; do \
+	  $(LIVE) $$mode tests/live/definitions.st > build/live/definitions.out 2>&1; echo "exit $$?" >> build/live/definitions.out; \
+	  diff tests/live/definitions.out build/live/definitions.out || exit 1; done; echo "live: definitions for Jolt"
+
 live-free : all
 	@mkdir -p build/live
 	@$(LIVE) -m 0 tests/live/free.st > build/live/free.out 2>&1; echo "exit $$?" >> build/live/free.out
@@ -234,7 +243,7 @@ build/alien/library.so : tests/alien/library.c tests/alien/library.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -shared -fPIC $< -o $@
 
-test-clibrary live-clibrary interpret-clibrary hot-clibrary optimize-clibrary image-clibrary alien-wrap : build/alien/library.so
+test-clibrary live-clibrary interpret-clibrary hot-clibrary optimize-clibrary image-clibrary kernel-clibrary alien-wrap : build/alien/library.so
 
 SEED	= 1
 
@@ -275,6 +284,33 @@ run : all
 
 # times of some small programs
 
+# The kernel in birnam replaces the functions of the C kernel before the program starts.
+
+$(TESTS:%=kernel-%) : kernel-% : all
+	@mkdir -p build/kernel-live
+	@for mode in -n "-m 0" "-m 20" "-m 1000"; do \
+	  $(LIVE) -e $$mode kernel/live/Kernel.st tests/$*.st > build/kernel-live/$*.out 2>&1; echo "exit $$?" >> build/kernel-live/$*.out; \
+	  diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/kernel-live/$*.out || exit 1; done; echo "kernel in birnam: $*"
+
+kernel-changes : all
+	@mkdir -p build/kernel-live
+	@for mode in -n "-m 0" "-m 20" "-m 1000"; do \
+	  $(LIVE) -e $$mode tests/live/kernel.st > build/kernel-live/changes.out 2>&1; echo "exit $$?" >> build/kernel-live/changes.out; \
+	  diff tests/live/kernel.out build/kernel-live/changes.out || exit 1; done; echo "kernel in birnam: changes while it runs"
+
+kernel-image : all
+	@mkdir -p build/image
+	@for each in kernel kernel-check; do \
+	  BIRNAM_PATH=build/lib:build/image $(BIRNAM) live $(PATHS) tests/image/$$each.st 2>&1 || exit 1; done > build/image/kernel.out
+	@diff tests/image/kernel.out build/image/kernel.out && echo "kernel in birnam: an image"
+
+kernel-random : all
+	@PYTHONDONTWRITEBYTECODE=1 BIRNAM_PATH=build/lib $(PYTHON) tests/optimizer/compare.py 51 59 $(BIRNAM) live $(PATHS) kernel/live/Kernel.st && echo "kernel in birnam: random programs"
+
+kernel-self : live-self
+	@$(LIVE) kernel/live/Kernel.st $(PURE) $(PURE) tests/live/self.st
+	@for each in $(SELF); do cmp build/live/$$each.c build/lib/$$each.c || exit 1; done; echo "kernel in birnam: the compiler"
+
 bench : all
 	@echo "normal";  $(LIVE) bench/bench.st
 	@echo "machine code at once";  $(LIVE) -m 0 bench/bench.st
@@ -289,4 +325,4 @@ clean :
 	rm -rf build
 
 
-.PHONY : all kernel bench test test-compilers test-live test-optimizer test-images test-kernel run live optimize-guesses optimize-self live-prompt live-jolt-code live-free live-self interpret-jolt-code image-objects image-self alien-random alien-layout alien-wrap alien-zlib clean
+.PHONY : all kernel bench test test-compilers test-live test-optimizer test-images test-kernel run live optimize-guesses optimize-self live-prompt live-jolt-code live-definitions live-free live-self interpret-jolt-code image-objects image-self test-live-kernel kernel-changes kernel-image kernel-random kernel-self alien-random alien-layout alien-wrap alien-zlib clean

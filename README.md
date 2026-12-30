@@ -11,6 +11,7 @@ A live, prototype-based language on a small object kernel.
 You need a C compiler, GNU make and Python 3 (tested with 3.14).
 
 - `kernel/`: the seed kernel in C. Its rules are in `bn.h`.
+- `kernel/live/`: the parts of the kernel that a running system can change, in Jolt.
 - `compiler/bnc/`: the first compiler, from Pepsi source to C, in Python.
 - `compiler/idc/`: the same compiler in birnam. It compiles itself.
 - `compiler/jolt/`: Jolt: S-expressions, instruction trees and machine code for arm64 and x86_64.
@@ -60,6 +61,14 @@ Processes are cheap, and channels connect them:
 
     > lock := Lock new
     > lock do: [ total := total + 1 ]
+
+The kernel can change, too. `{ import: Kernel }` replaces the search for methods, the method cache, the sends, slots, failures and names by functions in Jolt. Then a new definition changes the system at once. This one counts the searches:
+
+    > { import: Kernel }
+    > { (package kernel) (define searches 0) (define first search) }
+    > { (package kernel) (define search (lambda (vtable selector) (set searches (+ searches 1)) (first vtable selector))) }
+    > Object searches { (return ((extern bn_integer) kernel.searches)) }
+    > nil searches
 
 An image keeps the state of the system in a shared library:
 
