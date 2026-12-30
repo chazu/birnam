@@ -49,10 +49,22 @@ These are the agreed design decisions for the new birnam. If an older document i
 - If a statement gives an error and nothing uses the value, the block or method stops there and answers the error. At the top level, the module stops. An assignment keeps the error, so that the program can look at it: `e := x foo. e isError ifTrue: [...]`.
 - In `ifTrue:`, `whileTrue:` and similar messages, an error as the condition is the answer, and no block runs.
 
-## First compiler
+## Library
 
-- `compiler/bnc` is a Python program. It is only for the bootstrap, until birnam compiles itself.
-- It writes control structures with literal blocks (`ifTrue:`, `whileTrue:`, `and:`) and `==` as C, not as sends. A later compiler must record an assumption for each of these. All other messages, also `+`, are sends.
+- `lib/st80` is the library from idst. The types of literals are the kernel's families: `SmallInteger` is `_integer`, `String` is `_string`, `Symbol` is `_selector`, `Array` is `_vector`, and so on. A message to one of these names changes the behavior of the literals.
+- `new` answers a clone with empty slots, and `clone` copies the slots. A number, a character, a symbol, a block and `nil` answer themselves.
+- `==` compares identity. Two equal numbers can be different objects, so use `=` for numbers and characters. The compilers reject `==` and `~~` next to a literal number or character.
+- An integer operation that does not fit in 64 bits answers a large integer.
+- A literal string or array is one object for all runs of its method, and the program can change it. A symbol cannot change.
+- The hash of a string, a symbol or a collection does not depend on an address.
+- `_error` is not below `Object`. If it were, a new method on `Object` could hide an error.
+- `BIRNAM_TRACE=1` prints each failure with its calls, also if a handler runs.
+
+## Compilers
+
+- `compiler/bnc` is a Python program. It builds the library and the second compiler. It stays, so that birnam can always start from nothing.
+- `compiler/idc` is the compiler from idst, changed for this kernel. It is a birnam program. `make test` checks that both compilers write the same C for all source files, also for `compiler/idc`. So `compiler/idc` can compile itself. A change of the generated C must go into both.
+- Both write control structures with literal blocks (`ifTrue:`, `whileTrue:`, `and:`) and `==` as C, not as sends. A later compiler must record an assumption for each of these. All other messages, also `+`, are sends.
 - A method has at most 8 parameters, or `...` for any number. An integer literal must fit in 64 bits.
 
 ## Optimization

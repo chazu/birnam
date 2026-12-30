@@ -158,14 +158,19 @@ oop bn_return(struct bn_home *target, uintptr_t serial, oop value)
 /* For a failure that cannot be a value, because there is no memory for it or
  * the kernel does not exist yet. */
 
-static _Noreturn void stop(const char *message, const char *detail)
+void bn_printFrames(void)
 {
   struct bn_context *context= bn_context();
   struct bn_frame *frame= context ? context->frame : 0;
-  fflush(stdout);
-  fprintf(stderr, "birnam: %s%s\n", message, detail);
   for (;  frame;  frame= frame->caller)
     fprintf(stderr, "  %s:%d %s %s\n", frame->info->file, frame->line, frame->info->type, frame->info->name);
+}
+
+static _Noreturn void stop(const char *message, const char *detail)
+{
+  fflush(stdout);
+  fprintf(stderr, "birnam: %s%s\n", message, detail);
+  bn_printFrames();
   exit(1);
 }
 
@@ -382,11 +387,17 @@ const char *bn_familyName(oop object)
 {
   struct bn_vtable *table= asVtable(globalTable);
   for (oop vtable= bn_vtable(object);  vtable && vtable != bn_nil;  vtable= asVtable(vtable)->delegate)
-    for (size_t i= 0;  i < table->tally;  ++i)
-      {
-	struct bn_assoc *global= asAssoc(asVector(table->bindings)->elements[i]);
-	if (bn_vtable(global->value) == vtable) return bn_name(global->key);
-      }
+    {
+      const char *found= 0;
+      for (size_t i= 0;  i < table->tally;  ++i)
+	{
+	  struct bn_assoc *global= asAssoc(asVector(table->bindings)->elements[i]);
+	  if (bn_vtable(global->value) != vtable) continue;
+	  if (*bn_name(global->key) != '_') return bn_name(global->key);
+	  if (!found) found= bn_name(global->key);
+	}
+      if (found) return found;
+    }
   return "?";
 }
 

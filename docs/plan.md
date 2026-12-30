@@ -6,8 +6,8 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] C kernel in `kernel/`, with tests
    - [x] The Python compiler from idst writes C for this kernel
 2. Library and compiler
-   - [ ] Move `st80`, and change it for `nil`, `false`, integers and slots
-   - [ ] Move `idc`, until it compiles itself and gives the same output
+   - [x] Move `st80`, and change it for `nil`, `false`, integers and slots
+   - [x] Move `idc`, until it compiles itself and gives the same output
 3. Live prompt
    - [ ] Move Jolt and its machine code generators
    - [ ] Compile Pepsi methods to Jolt in memory

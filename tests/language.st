@@ -1,11 +1,11 @@
-{ import: base }
+{ import: st80 }
 
 "---- literals ----"
 [
     42 putln.  -7 putln.  16rFF putln.  -9223372036854775808 putln.
     1.5 putln.  $x putln.  'it''s \\ text\x' putln.  #foo:bar: putln.  #+ putln.
     #(1 $a 'two' three (4 5)) size putln.
-    ((#(1 $a 'two' three (4 5)) at: 4) at: 1) putln.
+    ((#(1 $a 'two' three (4 5)) at: 5) at: 1) putln.
     #[1 2 255] putln.
     nil putln.  true putln.  false putln.
 ]

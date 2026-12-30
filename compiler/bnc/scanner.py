@@ -118,7 +118,8 @@ class Scanner:
         elif c == "{":
             self.scan_brace()
         else:
-            self.error(f"illegal character: {c!r}")
+            shown = c if " " <= c <= "~" else f"\\{ord(c):03o}"
+            self.error(f"illegal character: ${shown}")
 
     def scan_word(self):
         self.type = "identifier"

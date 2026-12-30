@@ -1,25 +1,20 @@
 """Tokens to parse nodes."""
 
+import re
+
 from . import nodes
 from .scanner import Scanner
 
 
 def read_integer(text):
     """Digits, with an optional sign and radix: -12 16rFF 0xFF."""
-    digits = text.lstrip("+-")
-    base = 10
-    if digits.startswith("0x"):
-        base, digits = 16, digits[2:]
-    elif "r" in digits:
-        radix, digits = digits.split("r", 1)
-        base = int(radix)
-    if not 2 <= base <= 36 or not digits.isalnum():
-        raise ValueError(f"illegal integer constant: {text}")
-    try:
-        value = int(digits, base)
-    except ValueError:
-        raise ValueError(f"illegal digit in integer constant: {text}") from None
-    return -value if text.startswith("-") else value
+    match = re.fullmatch(r"([+-]?)(?:(0x)|([0-9]+)r)?([0-9A-Za-z]+)", text)
+    if match:
+        sign, hexadecimal, radix, digits = match.groups()
+        base = 16 if hexadecimal else int(radix or 10)
+        if 2 <= base <= 36 and all(int(digit, 36) < base for digit in digits):
+            return int(sign + digits, base)
+    raise ValueError(f"illegal integer constant: {text}")
 
 
 class Parser(Scanner):
@@ -265,18 +260,25 @@ class Parser(Scanner):
         self.scan()
         return self.parse_sequence(node)
 
+    def file_name(self, text):
+        """The second word of a directive."""
+        words = re.split(r"[ \t\n\r]+", text.strip(" \t\n\r"))
+        if len(words) < 2:
+            self.error("a file name is expected in the directive")
+        return words[1]
+
     def parse_extern(self):
         text, node, client = self.token, None, self.client
         if text.startswith(" import:"):
-            client.import_(text.split()[1])
+            client.import_(self.file_name(text))
         elif text.startswith(" include:"):
-            client.include(text.split()[1])
+            client.include(self.file_name(text))
         elif text.startswith(" input:"):
-            client.input(text.split()[1])
+            client.input(self.file_name(text))
         elif text.startswith(" include <"):
-            node = nodes.IncludeNode(text.split(None, 1)[1].strip(), self.position)
+            node = nodes.IncludeNode(self.file_name(text), self.position)
         elif text.startswith(' include "'):
-            node = nodes.IncludeNode(text.split(None, 1)[1].strip(), self.position)
+            node = nodes.IncludeNode(self.file_name(text), self.position)
         elif text.startswith(" external "):
             client.external()
         elif text.startswith(" internal "):

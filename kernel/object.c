@@ -5,8 +5,9 @@
  * family can replace:
  *
  *   object _slotAt: name		object clone
- *   object _slotAt: name put: value	object _own
- *   object _slotNames			object _addSlot: name
+ *   object _slotAt: name put: value	object _new	(a clone with empty slots)
+ *   object _slotNames			object _own
+ *   object _addSlot: name
  *   object _slots: names		(a prototype that adds slots to the receiver's)
  *
  * The data of a vtable is a _layout.  It gives a fixed place to the slots that
@@ -188,6 +189,14 @@ static oop clone(oop closure, oop self)
   return copy;
 }
 
+static oop new(oop closure, oop self)
+{
+  struct layout *layout= layoutOf(self);
+  if (!layout) return notOrdinary(self);
+  if (layout->owner == self) layout->owner= bn_nil;
+  return newObject(bn_vtable(self), layout->fixed);
+}
+
 /* After #_own, a change to the receiver's vtable changes the receiver only. */
 
 static oop own(oop closure, oop self)
@@ -214,6 +223,7 @@ void bn_initObjects(void)
   bn_method(vtable, "_slots:",	    bn_closure1(slots_, 0));
   bn_method(vtable, "_delegated",   bn_closure0(delegated, 0));
   bn_method(vtable, "clone",	    bn_closure0(clone, 0));
+  bn_method(vtable, "_new",	    bn_closure0(new, 0));
   bn_method(vtable, "_own",	    bn_closure0(own, 0));
   bn_export("Object", object);
 }

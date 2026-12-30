@@ -1,4 +1,4 @@
-{ import: base }
+{ import: st80 }
 [
     'before' putln.
     3 foo.

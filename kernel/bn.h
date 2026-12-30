@@ -121,7 +121,7 @@ oop bn_export(const char *name, oop value);
 oop bn_import(const char *name);			/* an _error if the name is not defined */
 oop bn_global(const char *name);			/* the _assoc that holds the value, or an _error */
 oop bn_declare(const char *name);			/* the same, but a new name gets the value nil */
-const char *bn_familyName(oop object);			/* the global name of the nearest prototype */
+const char *bn_familyName(oop object);			/* the global name of the nearest prototype.  A name without _ is better */
 
 /* A module is a shared library with the function  oop bn_module(void).  It
  * answers an _error if it cannot start.  bn_require() loads NAME.so one time,
@@ -203,6 +203,8 @@ void bn_openHome(struct bn_home *home);
 void bn_closeHome(struct bn_home *home);
 oop  bn_return(struct bn_home *home, uintptr_t serial, oop value);
 
+void bn_printFrames(void);			/* the active calls, newest first, on stderr */
+
 /* ---- failures ---- */
 
 /* Makes an _error and sends #handle: to each handler, newest first, until one
@@ -235,11 +237,13 @@ int64_t bn_integerValue(oop integer);
 int	bn_isInteger(oop object);
 oop	bn_character(int64_t value);
 int64_t bn_characterValue(oop character);
+int	bn_isCharacter(oop object);
 oop	bn_float(double value);
 double	bn_floatValue(oop number);
 int	bn_isFloat(oop object);
 oop	bn_text(const char *elements, size_t size);	/* a _string.  Its payload is a struct bn_selector */
 oop	bn_byteArray(const char *elements, size_t size);
+int	bn_isBytes(oop object);			/* a _string, a _byteArray or a _selector */
 oop	bn_block(bn_code code, int arity, oop outer, oop state, struct bn_home *home, uintptr_t serial);
 
 static inline oop bn_boolean(int value)		{ return value ? bn_true : bn_false; }

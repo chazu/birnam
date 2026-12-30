@@ -18,6 +18,7 @@ int64_t bn_integerValue(oop integer)		{ return *(int64_t *)integer; }
 int	bn_isInteger(oop object)		{ return bn_isKindOf(object, integerVtable); }
 oop	bn_character(int64_t value)		{ return number(characterVtable, value); }
 int64_t bn_characterValue(oop character)	{ return *(int64_t *)character; }
+int	bn_isCharacter(oop object)		{ return bn_isKindOf(object, characterVtable); }
 double	bn_floatValue(oop object)		{ return *(double *)object; }
 int	bn_isFloat(oop object)			{ return bn_isKindOf(object, floatVtable); }
 
@@ -26,6 +27,13 @@ oop bn_float(double value)
   oop object= bn_alloc(floatVtable, sizeof(double));
   *(double *)object= value;
   return object;
+}
+
+int bn_isBytes(oop object)
+{
+  static oop selectorVtable= 0;
+  if (!selectorVtable) selectorVtable= bn_vtable(bn_intern(""));
+  return bn_isKindOf(object, stringVtable) || bn_isKindOf(object, bytesVtable) || bn_isKindOf(object, selectorVtable);
 }
 
 static oop bytes(oop vtable, const char *elements, size_t size)

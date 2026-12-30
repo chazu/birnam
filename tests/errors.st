@@ -1,4 +1,4 @@
-{ import: base }
+{ import: st80 }
 
 Test : Object ( a )
 
@@ -30,10 +30,12 @@ Test handler		[ 'handler: ' put ]
     e := t opened.	e kind putln.
     e := t deep: 1.	e kind putln.
     e := t dead value.	e kind putln.
-    e := 1 + nil.	e kind putln.
-    e := 9223372036854775807 + 1.	e kind putln.
-    e := #(1 2) at: 2.	e kind putln.
-    e := 5 clone.	e kind putln.
+    e := 1 + nil.	e selector putln.
+    e := 1 / 0.	e kind putln.	e file putln.
+    e := #(1 2) at: 3.	e kind putln.
+    e := OrderedCollection new removeFirst.	e kind putln.
+    e := t error: 'my own'.	e putln.  e line putln.
+    e := 5 _slotAt: #x.	e kind putln.
     e := t fails: 1.	e kind putln.
     e := [:x | x] value.	e kind putln.
 

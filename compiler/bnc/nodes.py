@@ -652,6 +652,9 @@ class SendNode(Node):
         if selector in LOOPS or selector == "value":
             return self.encode_loop(encoder)
         if selector in COMPARISONS:
+            for node in (self.receiver, self.arguments[0]):
+                if isinstance(node, (IntegerNode, FloatNode, CharacterNode)):
+                    raise CompileError(f"'{selector}' compares identity, so use '=' for a number or a character", self.position)
             self.receiver.encode(encoder)
             self.location = self.receiver.location
             self.arguments[0].encode(encoder)
