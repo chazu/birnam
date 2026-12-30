@@ -1,0 +1,4 @@
+before
+doesNotUnderstand: no method for this selector: foo (receiver: SmallInteger)
+  tests/stop.st:4  module
+exit 1

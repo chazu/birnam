@@ -1,0 +1,1 @@
+tests/reject/return.st:1: '^' in a block needs a method to return from

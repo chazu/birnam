@@ -1,0 +1,1 @@
+tests/reject/assign.st:1: cannot assign to 'nil'

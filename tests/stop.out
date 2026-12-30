@@ -1,0 +1,3 @@
+before
+tests/stop.st:4: doesNotUnderstand: no method for this selector: foo (receiver: SmallInteger)
+exit 1

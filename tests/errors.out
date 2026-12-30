@@ -1,0 +1,32 @@
+true
+doesNotUnderstand
+missing:
+Test
+5
+tests/errors.st
+doesNotUnderstand
+doesNotUnderstand
+doesNotUnderstand
+doesNotUnderstand
+true
+doesNotUnderstand
+doesNotUnderstand
+stackOverflow
+deadReturn
+adaptToInteger:andSend:
+divisionByZero
+lib/st80/Integer.st
+noElement
+emptyCollection
+an error: error: my own
+37
+notOrdinary
+doesNotUnderstand
+wrongArgumentCount
+handlers
+missing:
+7
+escaped
+42
+41
+exit 0

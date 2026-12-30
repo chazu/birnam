@@ -1,0 +1,1 @@
+tests/reject/integer.st:3: illegal integer constant: 3r13 near '3r13'

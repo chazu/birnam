@@ -1,0 +1,45 @@
+prompt 1:3: syntax error near ']'
+prompt 2:1: syntax error near ']'
+91
+14
+3@4
+nil
+9
+3@4
+prompt 15:1: Point is a new prototype.  Objects that exist keep the old one
+3@4
+42
+prompt 19:1: Jolt: undefined: foo
+doesNotUnderstand: no method for this selector: foo (receiver: nil)
+  prompt 20:1 Point rec:
+  prompt 20:1 Point rec:
+  prompt 20:1 Point rec:
+  prompt 20:1 Point rec:
+  prompt 21:1  module
+prompt 22:1: 'undefinedThing' is undefined
+prompt 23:1: 'undefinedThing' is undefined
+4
+BlockClosure
+5
+_vtable
+#(1 $a 'abc' #foo #(2 3) 4.5)
+7
+7
+prompt 33:1: nosuch: No such file or directory
+prompt 34:1: C code between methods needs a compiled module
+divisionByZero: division by 0 (receiver: SmallInteger)
+  lib/st80/Integer.st:33 Integer /
+  lib/st80/SmallInteger.st:105 SmallInteger /
+  prompt 35:1  module
+doesNotUnderstand: no method for this selector: triple (receiver: Integer)
+  prompt 36:1  module
+42
+'$''
+3
+1
+nil
+#[1 2 3]
+1
+imported
+later
+exit 0

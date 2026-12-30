@@ -1,0 +1,24 @@
+42
+Hello, world
+#('hello' ',' 'world')
+#(#('hello') #(',') #('world'))
+#[1 2 3 4]
+#(#[1 2] #(',') #[3 4])
+#{4 5 6}
+#(#[1 2] #{3 4})
+Closure 1 2 3 4 ok
+Object 1 2 3 4 ok
+String 1 1 2 3 4 ok
+Array 1 2 3 4 ok
+ByteArray 1 2 3 4 ok
+WordArray 1 2 3 4 ok
+OrderedCollection 1 2 3 4 5 6 7 8 ok
+Set 1 2 3 4 5 6 7 8 ok
+ReadStream 1 2 3 4 ok
+WriteStream ok
+Association ok
+Dictionary 1 2 3 4 5 ok
+Symbol 1 2 3 4 ok
+tokenization 1 2 3 3 3 3 4 ok
+Smalltalk 1 truetrue 2 'No such file or directory' ok
+exit 0

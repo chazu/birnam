@@ -1,0 +1,1 @@
+tests/reject/large.st:1: integer does not fit in 64 bits: 9223372036854775808

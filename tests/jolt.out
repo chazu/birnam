@@ -1,0 +1,13 @@
+Jolt: there is no label nowhere
+Jolt: two labels have the name x
+Jolt syntax error: (break)
+Jolt: undefined: c
+Jolt: wrong number of arguments: (+ a)
+Jolt syntax error: (let (3) 4)
+there is no C function or variable no_such_function
+Jolt: the end of a string is missing
+Jolt: illegal integer 12x
+Jolt: a ) is missing
+Jolt: there is a ) without a (
+930 checks, 0 failures
+exit 0
