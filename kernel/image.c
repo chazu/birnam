@@ -10,6 +10,7 @@
 #include "bn.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static oop s_object_, s_integer_, s_bytes_, s_constant_, s_pointerInto_offset_, s_function_module_, s_codeOf_, s_writeCodeOf_on_, s_isNamed_,
@@ -249,6 +250,8 @@ static void *follow(const char *path, size_t size, oop *error)
   oop value= 0;
   memcpy(name, path + 1, size - 1);
   if (*path == 'S') return bn_intern(name);
+  if (*path == 'I') return bn_integer(strtoll(name, 0, 10));
+  if (*path == 'H') return bn_character(strtoll(name, 0, 10));
   detail= strchr(name, '\t');
   if (detail) *detail++= 0;
   switch (*path)

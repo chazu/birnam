@@ -89,7 +89,27 @@ Image nameOf: anAssoc		{ return textOf(bn_name(((struct bn_assoc *)v_anAssoc)->k
 Image vtableOf: anObject	{ return bn_vtable(v_anObject); }
 Image layoutOf: anObject	{ oop layout= bn_layout(v_anObject);  return layout ? layout : bn_nil; }
 Image shapeOf: anObject		{ return textOf(bn_shape(v_anObject)); }
-Image isSelector: anObject	{ return bn_boolean(bn_isKindOf(v_anObject, bn_vtable(bn_intern("")))); }
+
+Image pathOfShared: anObject	"for a selector, a small integer or a character that is always the same object, or else nil"
+{
+  char text[32];
+  if (bn_isKindOf(v_anObject, bn_vtable(bn_intern(""))))
+    {
+      size_t size= strlen(bn_name(v_anObject));
+      char *path= bn_bytes(size + 2);
+      *path= 'S';
+      memcpy(path + 1, bn_name(v_anObject), size);
+      return textOf(path);
+    }
+  if (bn_isInteger(v_anObject) && bn_integer(bn_integerValue(v_anObject)) == v_anObject)
+    snprintf(text, sizeof(text), "I%lld", (long long)bn_integerValue(v_anObject));
+  else if (bn_isCharacter(v_anObject) && bn_character(bn_characterValue(v_anObject)) == v_anObject)
+    snprintf(text, sizeof(text), "H%lld", (long long)bn_characterValue(v_anObject));
+  else
+    return bn_nil;
+  return textOf(text);
+}
+
 Image literalsOf: aFlat		{ return ((struct bn_flat *)v_aFlat)->literals; }
 Image ownerOf: aFlat		{ return ((struct bn_flat *)v_aFlat)->owner; }
 Image interpreterFor: aFlat	{ return textOf(bn_functionName(bn_interpreter(((struct bn_flat *)v_aFlat)->arity), 0)); }
@@ -239,11 +259,12 @@ Image entryFor: anObject		[ ^(self findEntryFor: anObject) beUsed ]
 Image findEntryFor: anObject
 [
     ^entries at: anObject ifAbsent:
-       [| entry |
+       [| entry path |
 	entry := ImageEntry for: anObject.
-	(self isSelector: anObject)
-	    ifTrue:  [entry addPath: 'S', anObject asString copy: false.  targets add: entry]
-	    ifFalse: [entry from: current.  copies add: entry].
+	path := self pathOfShared: anObject.
+	path == nil
+	    ifTrue:  [entry from: current.  copies add: entry]
+	    ifFalse: [entry addPath: path copy: false.  targets add: entry].
 	entries at: anObject put: entry]
 ]
 

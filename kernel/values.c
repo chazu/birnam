@@ -13,10 +13,31 @@ static oop number(oop vtable, int64_t value)
   return object;
 }
 
-oop	bn_integer(int64_t value)		{ return number(integerVtable, value); }
+/* Small numbers and characters are always the same objects. */
+
+enum { firstShared= -128, sharedIntegers= 1024 + 128, sharedCharacters= 256 };
+
+static oop integers[sharedIntegers], characters[sharedCharacters];
+
+static void makeShared(void)
+{
+  for (int i= 0;  i < sharedIntegers;  ++i) integers[i]= number(integerVtable, firstShared + i);
+  for (int i= 0;  i < sharedCharacters;  ++i) characters[i]= number(characterVtable, i);
+}
+
+oop bn_integer(int64_t value)
+{
+  uint64_t index= (uint64_t)value - (uint64_t)(int64_t)firstShared;
+  return index < sharedIntegers ? integers[index] : number(integerVtable, value);
+}
+
+oop bn_character(int64_t value)
+{
+  return (uint64_t)value < sharedCharacters ? characters[value] : number(characterVtable, value);
+}
+
 int64_t bn_integerValue(oop integer)		{ return *(int64_t *)integer; }
 int	bn_isInteger(oop object)		{ return bn_isKindOf(object, integerVtable); }
-oop	bn_character(int64_t value)		{ return number(characterVtable, value); }
 int64_t bn_characterValue(oop character)	{ return *(int64_t *)character; }
 int	bn_isCharacter(oop object)		{ return bn_isKindOf(object, characterVtable); }
 double	bn_floatValue(oop object)		{ return *(double *)object; }
@@ -91,6 +112,7 @@ void bn_initValues(void)
   bn_export("_string",	  bytes(stringVtable= family(object), 0, 0));
   bn_export("_byteArray", bytes(bytesVtable= family(object), 0, 0));
   blockVtable= family(bn_import("_closure"));
+  makeShared();
   bn_export("_flat",	  bn_alloc(family(object), sizeof(struct bn_flat)));
   bn_export("_memory",	  bn_alloc(family(object), sizeof(struct bn_memory)));
   bn_export("_block",	  bn_block((bn_code)value0, 0, bn_nil, bn_nil, 0, 0));

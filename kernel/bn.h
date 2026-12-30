@@ -294,10 +294,10 @@ struct bn_block					/* a block is also a _closure */
 
 void bn_initValues(void);
 
-oop	bn_integer(int64_t value);
+oop	bn_integer(int64_t value);		/* a small number is always the same object */
 int64_t bn_integerValue(oop integer);
 int	bn_isInteger(oop object);
-oop	bn_character(int64_t value);
+oop	bn_character(int64_t value);		/* the same */
 int64_t bn_characterValue(oop character);
 int	bn_isCharacter(oop object);
 oop	bn_float(double value);
@@ -467,6 +467,7 @@ oop  bn_cSetter(oop field);
  *   S selector			A the _assoc of a global name	R the same, and it must have a value
  *   V the value of a name	T the vtable of that value	M the vtable of that vtable
  *   L the layout of the value	Y the vtable of that layout	C a C function: module, tab, name
+ *   I a small integer			H a character
  *
  * The first path that leads to an object is the correct one.  If there is
  * none, the target is the copy in the image.  If there is one, it gets the
