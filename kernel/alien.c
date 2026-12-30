@@ -290,5 +290,14 @@ static oop setField(oop closure, oop self, oop value)
   return bn_isError(kept) ? kept : value;
 }
 
+static const struct bn_function names[]= { { "getField", (bn_code)getField }, { "setField", (bn_code)setField }, { 0, 0 } };
+
+void bn_initMemory(void)
+{
+  static int isNamed= 0;
+  if (!isNamed) bn_nameFunctions("kernel", names);
+  isNamed= 1;
+}
+
 oop bn_cGetter(oop field)	{ return bn_closure0(getField, field); }
 oop bn_cSetter(oop field)	{ return bn_closure1(setField, field); }

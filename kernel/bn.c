@@ -268,6 +268,7 @@ static oop newVtable(oop vtable, oop delegate)
   asVtable(object)->bindings= bn_vector(initialBindings, 0);
   asVtable(object)->delegate= delegate;
   asVtable(object)->data= bn_nil;
+  asVtable(object)->removed= bn_nil;
   return object;
 }
 
@@ -278,6 +279,7 @@ static oop newAssoc(oop key, oop value)
   oop assoc= bn_alloc(assocVtable, sizeof(struct bn_assoc));
   asAssoc(assoc)->key= key;
   asAssoc(assoc)->value= value;
+  asAssoc(assoc)->origin= 0;
   return assoc;
 }
 
@@ -366,13 +368,20 @@ oop bn_intern(const char *string)
   return selector;
 }
 
-oop bn_export(const char *name, oop value)
+oop bn_define(const char *name, oop value)
 {
   oop key= bn_intern(name), *assoc= findKey(globalTable, key);
   if (assoc)
     asAssoc(*assoc)->value= value;
   else
     insert(globalTable, asVtable(globalTable)->tally, newAssoc(key, value));
+  return value;
+}
+
+oop bn_export(const char *name, oop value)
+{
+  bn_define(name, value);
+  asAssoc(*findKey(globalTable, bn_intern(name)))->origin= value;
   return value;
 }
 
@@ -694,18 +703,43 @@ static oop send8(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, 
   return bn_call8(bn.bind(selector, receiver), receiver, a, b, c, d, e, f, g, h);
 }
 
+/* ---- the names of C functions ---- */
+
+static struct functions { const char *module;  const struct bn_function *all;  struct functions *next; } *functions= 0;
+
+void bn_nameFunctions(const char *module, const struct bn_function *all)
+{
+  struct functions *table= malloc(sizeof(*table)), **link= &functions;
+  if (!table) stop("out of memory", "");
+  while (*link) link= &(*link)->next;
+  *table= (struct functions){ strdup(module), all, 0 };
+  *link= table;
+}
+
+const char *bn_functionName(bn_code code, const char **module)
+{
+  for (struct functions *table= functions;  table;  table= table->next)
+    for (const struct bn_function *each= table->all;  each->name;  ++each)
+      if (each->code == code)
+	{
+	  if (module) *module= table->module;
+	  return each->name;
+	}
+  return 0;
+}
+
+bn_code bn_functionNamed(const char *module, const char *name)
+{
+  for (struct functions *table= functions;  table;  table= table->next)
+    if (!strcmp(table->module, module))
+      for (const struct bn_function *each= table->all;  each->name;  ++each)
+	if (!strcmp(each->name, name)) return each->code;
+  return 0;
+}
+
 /* ---- libraries ---- */
 
-oop bn_load(const char *fileName)
-{
-  oop (*module)(void)= 0;
-  void *library= dlopen(fileName, RTLD_NOW | RTLD_LOCAL), *address= 0;
-  if (!library) return bn_fail("cannotLoad", dlerror(), bn_intern(fileName), bn_nil);
-  address= dlsym(library, "bn_module");
-  if (!address) return bn_fail("cannotLoad", "the library has no bn_module()", bn_intern(fileName), bn_nil);
-  memcpy(&module, &address, sizeof(module));	/* ISO C has no cast from void * to a function pointer */
-  return module();
-}
+static size_t kernelNames= 0;		/* the number of global names before the first library */
 
 const char *bn_findModule(const char *name)
 {
@@ -726,10 +760,35 @@ const char *bn_findModule(const char *name)
 
 int bn_isProvided(const char *name)	{ return findKey(moduleTable, bn_intern(name)) != 0; }
 
-void bn_provide(const char *name)
+static void provide(const char *name, oop fromLibrary)
 {
-  if (!bn_isProvided(name)) insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(bn_intern(name), bn_true));
+  oop *assoc= findKey(moduleTable, bn_intern(name));
+  if (assoc)
+    asAssoc(*assoc)->value= fromLibrary;
+  else
+    insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(bn_intern(name), fromLibrary));
 }
+
+void bn_provide(const char *name)	{ provide(name, bn_false); }
+
+static oop elementsOf(oop table)
+{
+  return bn_vector(asVtable(table)->tally, asVector(asVtable(table)->bindings)->elements);
+}
+
+oop bn_modules(int fromLibraries)
+{
+  oop modules= elementsOf(moduleTable), names= 0;
+  oop *elements= asVector(modules)->elements;
+  size_t count= 0;
+  for (size_t i= 0;  i < asVector(modules)->size;  ++i)
+    if (asAssoc(elements[i])->value == bn_boolean(fromLibraries)) elements[count++]= asAssoc(elements[i])->key;
+  names= bn_vector(count, elements);
+  return names;
+}
+
+oop    bn_names(void)			{ return elementsOf(globalTable); }
+size_t bn_kernelNames(void)		{ return kernelNames ? kernelNames : asVtable(globalTable)->tally; }
 
 void bn_withdraw(const char *name)
 {
@@ -737,17 +796,46 @@ void bn_withdraw(const char *name)
   if (assoc) removeAt(moduleTable, assoc);
 }
 
+static const char *starting= 0;
+
+const char *bn_starting(void)		{ return starting; }
+
+static oop start(const char *fileName, const char *name)
+{
+  oop (*module)(void)= 0;
+  void *library= dlopen(fileName, RTLD_NOW | RTLD_LOCAL), *address= 0;
+  if (!library) return bn_fail("cannotLoad", dlerror(), bn_intern(fileName), bn_nil);
+  address= dlsym(library, "bn_module");
+  if (!address) return bn_fail("cannotLoad", "the library has no bn_module()", bn_intern(fileName), bn_nil);
+  memcpy(&module, &address, sizeof(module));	/* ISO C has no cast from void * to a function pointer */
+  if ((address= dlsym(library, "bn_functions"))) bn_nameFunctions(name, address);
+  if (!kernelNames) kernelNames= asVtable(globalTable)->tally;
+  return module();
+}
+
+/* The module is there before it runs, because imports can be circular. */
+
+oop bn_load(const char *fileName)
+{
+  const char *name= strrchr(fileName, '/'), *outer= starting;
+  oop answer= 0;
+  char *text= bn_bytes(strlen(fileName) + 1);
+  strcpy(text, name ? name + 1 : fileName);
+  text[strcspn(text, ".")]= 0;
+  provide(text, bn_true);
+  starting= text;
+  answer= start(fileName, text);
+  starting= outer;
+  if (bn_isError(answer)) bn_withdraw(text);
+  return answer;
+}
+
 oop bn_require(const char *name)
 {
   const char *fileName= 0;
-  oop answer= 0;
   if (bn_isProvided(name)) return bn_true;
   fileName= bn_findModule(name);
-  if (!fileName) return bn_fail("cannotLoad", "no module in BIRNAM_PATH has this name", bn_intern(name), bn_nil);
-  bn_provide(name);			/* before the module runs, because imports can be circular */
-  answer= bn_load(fileName);
-  if (bn_isError(answer)) bn_withdraw(name);
-  return answer;
+  return fileName ? bn_load(fileName) : bn_fail("cannotLoad", "no module in BIRNAM_PATH has this name", bn_intern(name), bn_nil);
 }
 
 /* ---- the kernel's methods ---- */
@@ -820,12 +908,30 @@ static oop vtable___removeMethod_(oop closure, oop self, oop selector)
 {
   oop *assoc= findKey(self, selector);
   if (!assoc) return bn_fail("undefinedName", "this vtable has no method for the selector", selector, self);
+  if (asAssoc(*assoc)->origin)
+    {
+      oop removed= asVtable(self)->removed;
+      size_t size= removed == bn_nil ? 0 : asVector(removed)->size;
+      oop all= bn_vector(size + 1, 0);
+      if (size) memcpy(asVector(all)->elements, asVector(removed)->elements, size * sizeof(oop));
+      asVector(all)->elements[size]= selector;
+      asVtable(self)->removed= all;
+    }
   removeAt(self, assoc);
   changed(selector);
   return self;
 }
 
 /* ---- start-up ---- */
+
+static const struct bn_function names[]=
+{
+#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION }
+  NAME(answerData), NAME(vtable__lookup_for_), NAME(object___vtable), NAME(object___delegated), NAME(object___isError),
+  NAME(object__doesNotUnderstand_), NAME(error__doesNotUnderstand_), NAME(error___isError), NAME(error__kind), NAME(error__message),
+  NAME(error__selector), NAME(error__receiver), NAME(vtable___delegate), NAME(vtable___delegated), NAME(vtable___own),
+  NAME(vtable___delegate_), NAME(vtable__methodAt_put_), NAME(vtable___removeMethod_), { 0, 0 }
+};
 
 #define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8
 
@@ -839,7 +945,10 @@ static int isStandard(void)		/* if not, compiled code must remember nothing */
 
 void bn_method(oop vtable, const char *selector, oop closure)
 {
-  bn.send2(s_methodAt_put_, vtable, bn_intern(selector), closure);
+  oop key= bn_intern(selector), *assoc= 0;
+  bn.send2(s_methodAt_put_, vtable, key, closure);
+  assoc= findKey(vtable, key);
+  if (assoc && asAssoc(*assoc)->value == closure) asAssoc(*assoc)->origin= closure;
 }
 
 static oop family(const char *name, size_t size)
@@ -852,6 +961,7 @@ static oop family(const char *name, size_t size)
 void bn_init(void)
 {
   if (bn_nil) return;
+  bn_nameFunctions("kernel", names);
   bn_initContext(&mainContext, stackLow());
   bn_useContext(&mainContext);
 
@@ -888,6 +998,11 @@ void bn_init(void)
   defaultLookup= bn_closure2(vtable__lookup_for_, 0);
   vtable__methodAt_put_(0, vtableVtable, s_lookup_for_, defaultLookup);
   vtable__methodAt_put_(0, vtableVtable, s_methodAt_put_, bn_closure2(vtable__methodAt_put_, 0));
+  for (size_t i= 0;  i < asVtable(vtableVtable)->tally;  ++i)
+    {
+      struct bn_assoc *each= asAssoc(asVector(asVtable(vtableVtable)->bindings)->elements[i]);
+      each->origin= each->value;
+    }
 
   bn_method(objectVtable, "_vtable",		bn_closure0(object___vtable, 0));
   bn_method(objectVtable, "_delegated",		bn_closure0(object___delegated, 0));

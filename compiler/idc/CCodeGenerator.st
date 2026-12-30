@@ -33,6 +33,8 @@ CCodeGenerator : Object (
     output	"WriteStream"
     lastLabel
     vtables	"the names of the types whose t_ variable has a value"
+    functions	"Associations of a name for images and the C function"
+    blockCount	"Dictionary from the name of a method to the number of its blocks"
 )
 
 CCodeGenerator for: anEncoder
@@ -42,6 +44,8 @@ CCodeGenerator for: anEncoder
     output := (String new: 65536) writeStream.
     lastLabel := 0.
     vtables := Set new.
+    functions := OrderedCollection new.
+    blockCount := Dictionary new.
 ]
 
 CCodeGenerator line: aString	[ output nextPutAll: aString; nl ]
@@ -73,6 +77,7 @@ CCodeGenerator generate: program from: fileName
 		self line: 'static oop t_', node typeName mangled, ';']].
     program do: [:node | node genDeclaration: self].
     program do: [:node | node genImplementation: self].
+    self functionTable.
     self line: '
 oop bn_module(void);
 oop bn_module(void)
@@ -323,6 +328,28 @@ CCodeGenerator function: aMethodNode
     ^'m_', aMethodNode typeName mangled, number, '__', (encoder mangled: aMethodNode selector)
 ]
 
+"An image refers to a function by its name.  See bn.h."
+
+CCodeGenerator functionTable
+[
+    self line: '
+extern const struct bn_function bn_functions[];
+const struct bn_function bn_functions[]=
+{'.
+    functions do: [:each | self line: '  { ', (self cString: each key), ', (bn_code)', each value, ' },'].
+    self line: '  { 0, 0 }
+};'
+]
+
+CCodeGenerator name: aBlockNode selector: selector type: typeName
+[
+    | name count |
+    name := typeName, ' ', selector.
+    count := (blockCount at: name ifAbsent: [0]) + 1.
+    blockCount at: name put: count.
+    functions add: name, ' ', count asString -> ('b_', aBlockNode tag asString)
+]
+
 CCodeGenerator methodInfo: tag selector: selector type: typeName position: aPosition
 [
     self line: '
@@ -341,8 +368,12 @@ CCodeGenerator parameters: variables
 CCodeGenerator beginBlock: aBlockNode in: aMethodNode
 [
     aMethodNode isNil
-	ifTrue:  [self methodInfo: aBlockNode tag selector: '[] in module' type: '' position: aBlockNode position]
-	ifFalse: [self methodInfo: aBlockNode tag selector: '[] in ', aMethodNode selector type: aMethodNode typeName position: aBlockNode position].
+	ifTrue:
+	   [self methodInfo: aBlockNode tag selector: '[] in module' type: '' position: aBlockNode position;
+		 name: aBlockNode selector: 'module' type: '']
+	ifFalse:
+	   [self methodInfo: aBlockNode tag selector: '[] in ', aMethodNode selector type: aMethodNode typeName position: aBlockNode position;
+		 name: aBlockNode selector: aMethodNode selector type: aMethodNode typeName].
     self line: 'static oop b_', aBlockNode tag asString, '(oop _closure, oop _receiver', (self parameters: aBlockNode arguments), ')
 {'
 ]
@@ -350,6 +381,7 @@ CCodeGenerator beginBlock: aBlockNode in: aMethodNode
 CCodeGenerator beginMethod: aMethodNode
 [
     self methodInfo: aMethodNode tag selector: aMethodNode selector type: aMethodNode typeName position: aMethodNode position.
+    functions add: aMethodNode typeName, ' ', aMethodNode selector -> (self function: aMethodNode).
     self line: 'static oop ', (self function: aMethodNode), '(oop _closure, oop v_self',
 	(aMethodNode isVariadic ifTrue: [', oop _values'] ifFalse: [self parameters: aMethodNode parameters]), ')
 {'

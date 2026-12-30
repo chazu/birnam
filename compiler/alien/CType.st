@@ -58,6 +58,16 @@ CType asParameter		[]
 
 CType scalarsFrom: offset do: aBlock	[ aBlock value: self value: offset ]
 
+"The bytes of memory with values of this type go to an image.  Pointers mean nothing there."
+
+CType _clearPointersIn: aByteArray
+[
+    self size = 0 ifTrue: [^self].
+    0 to: aByteArray size - self size by: self size do: [:start |
+	self scalarsFrom: start do: [:type :offset |
+	    type resolved isPointer ifTrue: [offset + 1 to: offset + type size do: [:index | aByteArray at: index put: 0]]]]
+]
+
 "The text of a C declaration.  The declarator is the text for the name and what is around it."
 
 CType declare: declarator	[ ^self subclassResponsibility: 'declare:' ]

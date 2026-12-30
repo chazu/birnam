@@ -416,15 +416,16 @@ Parser parseDeclaration
     type == #'[' ifTrue: [^self parseExec].
     type == #identifier
 	ifTrue:
-	   [| name |
+	   [| name first |
 	    name := token contents.
+	    first := start.
 	    self scan.
 	    ^(type == #':' or: [type == #'('])
 		ifTrue:  [self parsePrototype: name]
 		ifFalse:
 		   [type == #assign
 		        ifTrue:  [self parseDefinition: name]
-			ifFalse: [self parseMethod: name]]].
+			ifFalse: [(self parseMethod: name) source: (context textFrom: first to: previousEnd)]]].
     ^self error: 'syntax error'
 ]
 

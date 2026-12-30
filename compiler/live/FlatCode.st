@@ -51,6 +51,7 @@ BlockHomes := [ | flag | { FLAG(Homes); }. flag ]	"a return goes to the home of 
 
 FlatCode : Object (
     name typeName file line
+    source		"the text, if this is a method"
     arity		"the number of parameters without self"
     isVariadic
     words
@@ -83,6 +84,8 @@ FlatCode name			[ ^name ]
 FlatCode typeName		[ ^typeName ]
 FlatCode file			[ ^file ]
 FlatCode line			[ ^line ]
+FlatCode source			[ ^source ]
+FlatCode source: aString	[ source := aString ]
 FlatCode arity			[ ^arity ]
 FlatCode arity: anInteger	[  arity := anInteger ]
 FlatCode isVariadic		[ ^isVariadic ]

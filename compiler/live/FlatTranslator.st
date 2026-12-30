@@ -634,6 +634,41 @@ LiveJolt closureFor: aCode compiler: aCompiler
     ^self closure: code address data: self keeping: code
 ]
 
+"An image contains the forms, and the code is made again when it is loaded."
+
+LiveJolt _writeCodeOf: aClosure on: anImage	[ ^anImage integer: 0 ]
+
+FlatCode _writeOn: anImage
+[
+    literals notNil ifTrue: [self joltClosures isEmpty ifFalse: [anImage atLoad: self]].
+    ^super _writeOn: anImage
+]
+
+FlatCode joltClosures
+[
+    | all |
+    all := OrderedCollection new.
+    self instructionsDo: [:position :operation |
+	operation first == #jolt ifTrue: [all add: (literals at: (words at: position + 1))]].
+    ^all
+]
+
+FlatCode _loaded
+[
+    self joltClosures do: [:closure | (self dataOf: closure) install: self in: closure]
+]
+
+FlatCode dataOf: aClosure			{ return ((struct bn_closure *)v_aClosure)->data; }
+
+LiveJolt install: aCode in: aClosure
+[
+    machineCode := (JoltFragment for: aCode compiler: nil) translate: self.
+    self setCode: machineCode address in: aClosure
+]
+
+LiveJolt setCode: address in: aClosure
+{ ((struct bn_closure *)v_aClosure)->method= (bn_code)(intptr_t)bn_integerValue(v_address); }
+
 LiveJolt closure: address data: anObject keeping: aJoltCode
 [
     machineCode := aJoltCode.

@@ -244,6 +244,7 @@ MethodNode : BlockNode (
     selector
     sequence		"the number of earlier methods for the same type and selector"
     isVariadic		"true if the method takes any number of arguments"
+    source		"the text of the method"
     literals
 )
 
@@ -256,6 +257,8 @@ MethodNode withType: aString selector: selectorString arguments: names position:
     isVariadic := false.
 ]
 
+MethodNode source		[ ^source ]
+MethodNode source: aString	[ source := aString ]
 MethodNode typeName	[ ^typeName ]
 MethodNode selector	[ ^selector ]
 MethodNode sequence	[ ^sequence ]

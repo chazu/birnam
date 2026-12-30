@@ -22,6 +22,7 @@ Alien : Object (
     libraryName		"or nil, for the functions that are in the program"
     handle		"from dlopen"
     parser		"a CParser with the declarations"
+    made		"Dictionary from selectors to the methods that the library made"
 )
 
 Alien library: aString				[ ^self library: aString declarations: '' ]
@@ -59,6 +60,34 @@ Alien open: name
 	answer := self dlopen: name, suffix.
 	answer isNil ifFalse: [^answer]].
     ^self error: 'cannot open the library ', name, ': ', self openError
+]
+
+"An image contains the declarations.  The methods with addresses are made again when a program needs
+ them."
+
+Alien _writeOn: anImage
+[
+    parser isNil ifFalse: [self forgetMethods.  anImage atLoad: self].
+    ^super _writeOn: anImage
+]
+
+Alien forgetMethods
+[
+    made isNil ifTrue: [^self].
+    made keysAndValuesDo: [:selector :method | self remove: method for: selector].
+    made := nil
+]
+
+Alien remove: method for: selector		"if no other method replaced it"
+{
+  oop vtable= bn_vtable(v_self);
+  if (bn_lookup(vtable, v_selector) == v_method) return bn.send1(bn_intern("_removeMethod:"), vtable, v_selector);
+}
+
+Alien _loaded
+[
+    handle := self open: libraryName.
+    ^handle
 ]
 
 Alien openError					{ const char *text= dlerror();  return bn_text(text ? text : "", text ? strlen(text) : 0); }
@@ -131,7 +160,11 @@ Alien doesNotUnderstand: aSelector
     parser isNil ifTrue: [^super doesNotUnderstand: aSelector].
     method := self methodFor: aSelector.
     method isNil ifTrue: [^super doesNotUnderstand: aSelector].
-    method isError ifFalse: [self _vtable methodAt: aSelector put: method].
+    method isError
+	ifFalse:
+	   [made isNil ifTrue: [made := IdentityDictionary new].
+	    made at: aSelector put: method.
+	    self _vtable methodAt: aSelector put: method].
     ^method
 ]
 

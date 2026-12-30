@@ -92,6 +92,23 @@ Set fullCheck
 
 Set growSize	[ ^array size ]
 
+"A hash can depend on the address of an object, and an object in an image gets a new address."
+
+Set _writeOn: anImage
+[
+    array notNil ifTrue: [anImage atLoad: self].
+    ^super _writeOn: anImage
+]
+
+Set _loaded
+[
+    | elements |
+    elements := array.
+    array := Array new: elements size.
+    tally := 0.
+    elements do: [:element | element isNil ifFalse: [self noCheckAdd: element]]
+]
+
 Set grow
 [
     "Grow the elements array and reinsert the old elements."

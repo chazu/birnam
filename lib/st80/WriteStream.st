@@ -56,16 +56,30 @@ WriteStream nextPut: anObject
 
 WriteStream pastEndPut: anObject
 [
-    " Grow the collection by creating a new bigger collection and then
-      copy over the contents from the old one.  We grow by doubling
-      the size but the growth is kept between 20 and 1000000.  Finally
-      we put anObject at the current write position. "
+    self growBy: 1.
+    ^collection at: (position := position + 1) put: anObject.
+]
+
+WriteStream growBy: count
+[
+    " Create a bigger collection with room for count more elements, and
+      copy the contents of the old one.  The size doubles, so the time
+      for each element does not depend on the size. "
     | oldSize grownCollection |
     oldSize := collection size.
-    grownCollection := collection new: oldSize + ((oldSize max: 20) min: 1000000).
+    grownCollection := collection new: oldSize + ((oldSize max: 20) max: count).
     collection := grownCollection replaceFrom: 1 to: oldSize with: collection startingAt: 1.
     writeLimit := collection size.
-    ^collection at: (position := position + 1) put: anObject.
+]
+
+WriteStream nextPutAll: aCollection
+[
+    | size |
+    (collection isString and: [aCollection isString]) ifFalse: [^super nextPutAll: aCollection].
+    (size := aCollection size) = 0 ifTrue: [^self].
+    position + size > writeLimit ifTrue: [self growBy: size].
+    collection replaceFrom: position + 1 to: position + size with: aCollection startingAt: 1.
+    position := position + size
 ]
 
 WriteStream size

@@ -252,10 +252,86 @@ static oop own(oop closure, oop self)
   return self;
 }
 
+oop bn_layout(oop object)	{ return (oop)layoutOf(object); }
+
+const char *bn_shape(oop object)
+{
+  struct layout *layout= layoutOf(object);
+  size_t size= 2;
+  char *text= 0, *end= 0;
+  if (!layout) return "-";
+  for (size_t i= 0;  i < sizeOf(layout->fixed);  ++i) size += strlen(bn_name(asVector(layout->fixed)->elements[i])) + 1;
+  text= end= bn_bytes(size);
+  if (layout->owner == object) *end++= '*';
+  for (size_t i= 0;  i < sizeOf(layout->fixed);  ++i)
+    {
+      const char *name= bn_name(asVector(layout->fixed)->elements[i]);
+      if (i) *end++= ' ';
+      memcpy(end, name, strlen(name));
+      end += strlen(name);
+    }
+  return text;
+}
+
+/* ---- images ---- */
+
+static oop writeOn_(oop closure, oop self, oop image)
+{
+  struct layout *layout= layoutOf(self);
+  oop answer= 0;
+  if (!layout) return notOrdinary(self);
+  answer= bn_writeObject(image, asObject(self)->extra);
+  for (size_t i= 0;  i < sizeOf(layout->fixed) && !bn_isError(answer);  ++i) answer= bn_writeObject(image, asObject(self)->slots[i]);
+  return answer;
+}
+
+/* The copy has the same fixed slots. */
+
+static oop updateFrom_(oop closure, oop self, oop copy)
+{
+  struct layout *layout= layoutOf(copy);
+  if (!layout) return notOrdinary(copy);
+  ((oop *)self)[-1]= bn_vtable(copy);
+  asObject(self)->extra= asObject(copy)->extra;
+  memcpy(asObject(self)->slots, asObject(copy)->slots, sizeOf(layout->fixed) * sizeof(oop));
+  return self;
+}
+
+static oop layout__writeOn_(oop closure, oop self, oop image)
+{
+  oop answer= bn_writeObject(image, asLayout(self)->owner);
+  if (!bn_isError(answer)) answer= bn_writeObject(image, asLayout(self)->fixed);
+  if (!bn_isError(answer)) answer= bn_writeObject(image, asLayout(self)->added);
+  return answer;
+}
+
+/* The family can have added slots that the image does not know. */
+
+static oop layout__updateFrom_(oop closure, oop self, oop copy)
+{
+  oop added= asLayout(copy)->added;
+  asLayout(self)->owner= asLayout(copy)->owner;
+  for (size_t i= 0;  i < sizeOf(added);  ++i)
+    {
+      size_t j= 0;
+      while (j < sizeOf(asLayout(self)->added) && asVector(asLayout(self)->added)->elements[j] != asVector(added)->elements[i]) ++j;
+      if (j == sizeOf(asLayout(self)->added)) asLayout(self)->added= append(asLayout(self)->added, 1, asVector(added)->elements + i);
+    }
+  return self;
+}
+
+static const struct bn_function names[]=
+{
+#define NAME(FUNCTION)	{ "object." #FUNCTION, (bn_code)FUNCTION }
+  NAME(slotAt_), NAME(slotAt_put_), NAME(slotNames), NAME(addSlot_), NAME(slots_), NAME(delegated), NAME(clone), NAME(new), NAME(own),
+  NAME(writeOn_), NAME(updateFrom_), NAME(layout__writeOn_), NAME(layout__updateFrom_), { 0, 0 }
+};
+
 void bn_initObjects(void)
 {
   oop object= 0, vtable= 0;
   if (layoutVtable) return;
+  bn_nameFunctions("kernel", names);
   layoutVtable= bn_delegated(bn_vtable(bn_import("_object")));
   selectorVtable= bn_vtable(bn_intern("Object"));
   vectorVtable= bn_vtable(bn_vector(0, 0));
@@ -274,5 +350,9 @@ void bn_initObjects(void)
   bn_method(vtable, "clone",	    bn_closure0(clone, 0));
   bn_method(vtable, "_new",	    bn_closure0(new, 0));
   bn_method(vtable, "_own",	    bn_closure0(own, 0));
+  bn_method(vtable, "_writeOn:",    bn_closure1(writeOn_, 0));
+  bn_method(vtable, "_updateFrom:", bn_closure1(updateFrom_, 0));
+  bn_method(layoutVtable, "_writeOn:",	  bn_closure1(layout__writeOn_, 0));
+  bn_method(layoutVtable, "_updateFrom:", bn_closure1(layout__updateFrom_, 0));
   bn_export("Object", object);
 }

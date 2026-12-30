@@ -20,7 +20,7 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Typed calls and callbacks in machine code: floating point, structures, `...`
    - [x] `alien`: a grammar for C declarations, and wrapper modules
 6. Images
-   - [ ] Write the objects as a shared library, and load it into a running system
+   - [x] Write the objects as a shared library, and load it into a running system
 7. After the first version
    - [ ] Optimizer with deoptimization, and a record of assumptions for it
    - [ ] Run new methods in the interpreter, and make machine code only for those that run often

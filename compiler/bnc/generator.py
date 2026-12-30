@@ -26,6 +26,8 @@ class Generator:
         self.output = []
         self.last_label = 0
         self.vtables = set()  # types whose t_ variable has a value
+        self.functions = []  # pairs: a name for images, and the C function
+        self.block_count = {}
 
     def line(self, text):
         self.output.append(text + "\n")
@@ -43,6 +45,7 @@ class Generator:
             node.gen_declaration(self)
         for node in program:
             node.gen_implementation(self)
+        self.function_table()
         self.line("\noop bn_module(void);\noop bn_module(void)\n{\n  oop _1= 0;")
         for selector, mangled in self.encoder.selectors.items():
             self.line(f"  s_{mangled}= bn_intern({self.c_string(selector)});")
@@ -213,6 +216,18 @@ class Generator:
         number = f"__{method.sequence}" if method.sequence else ""
         return f"m_{mangle(method.type_name)}{number}__{self.encoder.selectors[method.selector]}"
 
+    def function_table(self):
+        """An image refers to a function by its name.  See bn.h."""
+        self.line("\nextern const struct bn_function bn_functions[];\nconst struct bn_function bn_functions[]=\n{")
+        for name, function in self.functions:
+            self.line(f"  {{ {self.c_string(name)}, (bn_code){function} }},")
+        self.line("  { 0, 0 }\n};")
+
+    def name_block(self, block, selector, type_name):
+        name = f"{type_name} {selector}"
+        self.block_count[name] = self.block_count.get(name, 0) + 1
+        self.functions.append((f"{name} {self.block_count[name]}", f"b_{block.tag}"))
+
     def method_info(self, tag, selector, type_name, position):
         strings = ", ".join(map(self.c_string, (selector, type_name, position.file)))
         self.line(f"\nstatic struct bn_methodinfo i_{tag}= {{ {strings}, {position.line} }};")
@@ -220,11 +235,13 @@ class Generator:
     def begin_block(self, block, method):
         selector, type_name = (method.selector, method.type_name) if method else ("module", "")
         self.method_info(block.tag, f"[] in {selector}", type_name, block.position)
+        self.name_block(block, selector, type_name)
         arguments = "".join(f", oop v_{argument.name}" for argument in block.arguments)
         self.line(f"static oop b_{block.tag}(oop _closure, oop _receiver{arguments})\n{{")
 
     def begin_method(self, method):
         self.method_info(method.tag, method.selector, method.type_name, method.position)
+        self.functions.append((f"{method.type_name} {method.selector}", self.function(method)))
         if method.variadic:
             arguments = ", oop _values"
         else:

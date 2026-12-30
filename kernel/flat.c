@@ -252,13 +252,22 @@ static oop run8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f,
 
 /* ---- making flat code ---- */
 
+static const struct bn_function run[]=
+{
+#define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION }
+  NAME(run0), NAME(run1), NAME(run2), NAME(run3), NAME(run4), NAME(run5), NAME(run6), NAME(run7), NAME(run8), { 0, 0 }
+};
+
+bn_code bn_interpreter(int arity)
+{
+  static int isNamed= 0;
+  if (!isNamed) bn_nameFunctions("kernel", run);
+  isNamed= 1;
+  return run[arity < 0 ? 1 : arity].code;
+}
+
 oop bn_flat(const struct bn_flat *flat)
 {
-  static const bn_code run[]=
-    {
-      (bn_code)run0, (bn_code)run1, (bn_code)run2, (bn_code)run3, (bn_code)run4, (bn_code)run5, (bn_code)run6, (bn_code)run7,
-      (bn_code)run8
-    };
   oop code= 0;
   if (flat->arity > 8) return bn_fail("wrongArgumentCount", "a function has at most 8 parameters", bn_nil, bn_nil);
   if (!flatVtable)
@@ -268,7 +277,7 @@ oop bn_flat(const struct bn_flat *flat)
     }
   code= bn_alloc(flatVtable, sizeof(*flat));
   *asFlat(code)= *flat;
-  if (!asFlat(code)->code) asFlat(code)->code= flat->arity < 0 ? (bn_code)run1 : run[flat->arity];
+  if (!asFlat(code)->code) asFlat(code)->code= bn_interpreter(flat->arity);
   return code;
 }
 

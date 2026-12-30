@@ -26,6 +26,7 @@ static void run(void *memory, void *data)
 static void whenFree(void *memory, void (*action)(void *data), void *data)
 {
   union { void (*action)(void *data);  void *word; } *call= 0;
+  if (!GC_base(memory)) return;		/* it is in an image, which stays in memory */
   if (action && !(call= GC_malloc_uncollectable(2 * sizeof(*call)))) return;
   if (call)
     {

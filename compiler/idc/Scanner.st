@@ -35,6 +35,8 @@ Scanner : Object (
     type		"a Symbol giving the semantic type of the LAST token scanned"
     prevHash		"true if the previous character was a hash (#, number, pound, whatever) sign"
     line		"the input line number as of the BEGINNING of the LAST token scanned"
+    start		"the place of its first character in the text"
+    previousEnd		"the place of the last character of the token before it"
 )
 
 Scanner on: aScannerContext
@@ -90,11 +92,13 @@ Scanner scan
 [
     "first char already in c; scan next token, leaving first nontoken char in c"
     type := nil.
+    previousEnd := context position - 1.
     [c notNil and: [type isNil]]
 	whileTrue:
 	    [token resetToStart.
 	     [c notNil and: [self kind == #xSpace]] whileTrue: [self next].
 	     line := context line.
+	     start := context position.
 	     c notNil ifTrue: [self perform: self kind]].
     prevHash := #'#' == type.
     ^type

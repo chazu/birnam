@@ -16,6 +16,7 @@ You need a C compiler, GNU make and Python 3 (tested with 3.14).
 - `compiler/jolt/`: Jolt: S-expressions, instruction trees and machine code for arm64 and x86_64.
 - `compiler/live/`: the compiler for the running system, and the prompt.
 - `compiler/alien/`: C libraries: the grammar of C declarations, C types, calls and callbacks.
+- `compiler/image/`: images: objects of a running system in a shared library.
 - `lib/st80/`: the library: numbers, strings, collections and streams.
 - `tests/`: programs with their expected output.
 - `docs/decisions.md` and `docs/plan.md`: the design and the next steps.
@@ -48,5 +49,16 @@ Then its functions, constants and types are messages. `tests/alien/zlib.st` is a
     3421780262
     > Zlib z_stream new
     struct z_stream_s at 0x... (next_in: nil avail_in: 0 ...)
+
+An image keeps the state of the system in a shared library:
+
+    > { import: Image }
+    > Image save: 'build/lib/mine'
+    > (Image of: #('Point')) save: 'build/lib/point'
+
+The first image has all that the libraries do not have. The second has only `Point`, and can go into a system that has its own objects. Each is a module: `{ import: mine }`, `birnam live -i build/lib/mine.so`, or `birnam mine`. To save an image, you need a C compiler. This makes a program from source files:
+
+    BIRNAM_PATH=build/lib build/kernel/birnam save -I lib/st80 -o build/lib/program program.st
+    BIRNAM_PATH=build/lib build/kernel/birnam program
 
 `BIRNAM_TRACE=1` prints each failure with its calls.

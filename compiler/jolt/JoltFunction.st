@@ -50,6 +50,7 @@ JoltCode whenFree: place
   if (bn.whenFree) bn.whenFree(v_self, release, (void *)(intptr_t)bn_integerValue(v_place));
 }
 
+JoltCode _forImage	[ ^nil ]		"an image does not contain machine code.  The flat form is there"
 JoltCode address	[ ^address ]
 JoltCode size		[ ^size ]
 JoltCode roots		[ ^roots ]

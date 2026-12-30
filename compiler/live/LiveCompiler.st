@@ -20,12 +20,13 @@ LiveSystem isDefined: name		"a global name"
 { return bn_boolean(bn_isDefined(TEXT(v_name))); }
 
 LiveSystem declare: name		{ return bn_declare(TEXT(v_name)); }	"answers the _assoc"
-LiveSystem at: name put: value		{ return bn_export(TEXT(v_name), v_value); }
+LiveSystem at: name put: value		{ return bn_define(TEXT(v_name), v_value); }
 LiveSystem at: name			{ return bn_import(TEXT(v_name)); }
 
 LiveSystem isProvided: name		{ return bn_boolean(bn_isProvided(TEXT(v_name))); }
 LiveSystem hasLibrary: name		{ return bn_boolean(bn_findModule(TEXT(v_name)) != 0); }
 LiveSystem require: name		{ return bn_require(TEXT(v_name)); }
+LiveSystem load: fileName		{ return bn_load(TEXT(v_fileName)); }	"a library"
 LiveSystem provide: name		{ bn_provide(TEXT(v_name)); }
 LiveSystem withdraw: name		{ bn_withdraw(TEXT(v_name)); }
 
@@ -49,6 +50,23 @@ LiveSystem blockFor: aFlat
 LiveSystem isError: anObject		{ return bn_boolean(bn_isError(v_anObject)); }	"also for an object without the messages of Object"
 LiveSystem familyNameOf: anObject	{ const char *name= bn_familyName(v_anObject);  return bn_text(name, strlen(name)); }
 LiveSystem run: aClosure		{ return bn_call0(v_aClosure, bn_nil); }
+
+"The source text of a method, or nil if the C compiler made it."
+
+LiveSystem sourceOf: selector in: anObject
+[
+    | code |
+    code := self codeOf: selector asSymbol in: anObject.
+    ^code == nil ifFalse: [code source]
+]
+
+LiveSystem codeOf: selector in: anObject	"the FlatCode of a live method, or nil"
+{
+  oop closure= bn_lookup(bn_vtable(v_anObject), v_selector), data= 0;
+  if (closure == bn_nil || bn_isError(closure)) return bn_nil;
+  data= ((struct bn_closure *)closure)->data;
+  return data && bn_isKindOf(data, bn_vtable(bn_import("_flat"))) ? ((struct bn_flat *)data)->owner : bn_nil;
+}
 
 "---- the calls that led to a failure ----"
 
@@ -174,6 +192,7 @@ LiveGenerator closure
 LiveGenerator install: aMethodNode
 [
     | closure |
+    functions last source: aMethodNode source.
     closure := self closure.
     actions add: [(self valueOfGlobal: aMethodNode typeName) _vtable methodAt: aMethodNode selector asSymbol put: closure]
 ]
@@ -182,8 +201,7 @@ LiveGenerator runExec: tag into: name
 [
     | closure |
     closure := self closure.
-    actions add: [compiler value: (LiveSystem run: closure)].
-    name notNil ifTrue: [actions add: [LiveSystem at: name put: compiler value]]
+    actions add: [compiler run: closure into: name]
 ]
 
 LiveGenerator require: name		[ actions add: [compiler require: name] ]
@@ -329,6 +347,16 @@ LiveCompiler run
 		    answer := action value.
 		    (LiveSystem isError: answer) ifTrue: [^answer]]]].
     ^failure == nil ifTrue: [value] ifFalse: [failure]
+]
+
+"The statements run, and their value can get a global name."
+
+LiveCompiler run: aClosure into: name
+[
+    value := LiveSystem run: aClosure.
+    (LiveSystem isError: value) ifTrue: [^value].
+    name notNil ifTrue: [LiveSystem at: name put: value].
+    ^value
 ]
 
 LiveCompiler value		[ ^value ]

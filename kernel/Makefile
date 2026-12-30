@@ -12,7 +12,7 @@ CFLAGS	= -std=gnu11 -O2 -g -Wall -Wextra -pedantic -Werror -Wno-unused-parameter
 GCFLAGS	= -O2 -w -I$(GC)/include -DALL_INTERIOR_POINTERS -DGC_BUILTIN_ATOMIC -DNO_EXECUTE_PERMISSION -DGC_THREADS
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 LIBS	= $(if $(filter Darwin,$(OS)),,-rdynamic -ldl -lpthread)
-OBJECTS	= bn.o object.o values.o flat.o alien.o code.o $(if $(SAN),,collector.o gc.o)
+OBJECTS	= bn.o object.o values.o flat.o alien.o code.o image.o header.o $(if $(SAN),,collector.o gc.o)
 
 all : $(BUILD)/birnam
 
@@ -25,6 +25,13 @@ measure : $(BUILD)/test $(BUILD)/testlib.so
 $(BUILD)/%.o : %.c bn.h Makefile
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(if $(SAN),-DNO_COLLECTOR,-I$(GC)/include) -c $< -o $@
+
+$(BUILD)/header.c : bn.h Makefile
+	@mkdir -p $(BUILD)
+	(echo 'extern const char bn_header[];'; echo 'const char bn_header[]='; sed -e 's/[\\"]/\\&/g' -e 's/^/"/' -e 's/$$/\\n"/' $<; echo ';') > $@
+
+$(BUILD)/header.o : $(BUILD)/header.c
+	$(CC) $(CFLAGS) -Wno-overlength-strings -c $< -o $@
 
 $(BUILD)/gc.o : $(GC)/extra/gc.c Makefile
 	@mkdir -p $(BUILD)

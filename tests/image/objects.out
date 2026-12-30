@@ -1,0 +1,106 @@
+7
+7
+6
+7
+7
+1@2
+#red
+'a point'
+true
+7@7
+'the only one'
+'the only one'
+'a point'
+true
+1@2@3
+'a point in space'
+true
+true
+1@2
+false
+'hey!'
+42
+false
+'replaced'
+#doesNotUnderstand
+'kept'
+1 -1 9223372036854775807 -9223372036854775808 9223372036854775807000 1.5 -0.25 $a #symbol 'text with 
+ and \ and "' #(1 #two 'three' $4) #[0 0 0] nil true (3/4) '' 
+true
+9214148664817921031193
+'old'
+'origin'
+'name'
+53
+'absent'
+#(true true true false)
+true
+#doesNotUnderstand
+#foo
+3
+7
+8
+12
+14
+#deadReturn
+3
+10
+'found'
+'not found'
+45
+111
+11
+7
+'echo'
+#(5 9 77 nil)
+2.5
+3.5
+21.0
+'new color'
+'new element'
+Point3 describe		[ ^super describe, ' in space' ]
+Object find: item in: all	[ all do: [:each | each = item ifTrue: [^'found']].  ^'not found' ]
+Lib sum: a : b		[ ^(self many: a : 0 : b : 0 : 0 : 0 : 0 : 0 : 0 : 0) ]
+nil
+'a new point'
+'a new point in space'
+'the only one'
+nil
+3
+nil
+9
+Point describe	[ ^'a new point' ]
+Point color: c		[ color := c ]
+1@2
+3
+#red
+nil
+'a new point in space'
+'old'
+true
+true
+11
+1.5
+7
+101
+3.5
+'replaced'
+'kept'
+'old sum'
+42
+20
+true
+2
+'the color paint of this process'
+'hey!'
+#doesNotUnderstand
+true
+0
+the image needs a value for the name Paint
+no value has the name Nothing
+'sum of a, b and c'
+false
+'paint of the image'
+3
+'paint of the image'
+the family of this object does not describe its payload to an image

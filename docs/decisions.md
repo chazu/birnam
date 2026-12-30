@@ -109,6 +109,20 @@ These are the agreed design decisions for the new birnam. If an older document i
 - birnam does not pass `long double` (except where it is a `double`), `__int128`, complex numbers, or structures with an alignment above 8. The error names the function.
 - A callback must run on the thread that called C.
 
+## Images
+
+- An image is a C file that `cc` compiles to a shared library, and it is a module like others. The objects are data in the library. The live methods in it are C functions, made from their flat form.
+- An object writes itself. It gets `_writeOn: anImage`, and answers with one message for each word of its payload. So a family can have its own form. `_forImage` answers an object to save in place of the receiver. After the load, an object can get `_loaded`.
+- An image has only what the libraries do not have. It refers to a library by its name and to a method of a library by the name of its C function. `struct bn_assoc` remembers the value that a library gave a name or a selector, so the difference is known.
+- The image keeps existing objects. A global name, its family and its layout are found by name. They get the new values, methods and slots, and their identity stays. All other objects are new. There is no general exchange of one object for another.
+- The names that a program selects for an image get their contents from it. For each other name, the image has only a reference. The load does not change that object, and fails if it is not there.
+- If the slots of a prototype in the running system are different, the name gets the prototype of the image. The objects that exist keep the old one. If a library has other slots than the image expects, the load fails. All these checks are before the first change.
+- An image has the source text of the live methods. `LiveSystem sourceOf: #x in: Point` answers it.
+- Calls that run are not in an image. A block in an image has no home, so `^` in it is the error `deadReturn`.
+- A C pointer in the memory of an object is null in the image. A wrapped library opens again at the load. An image cannot contain machine code without a source: a Jolt function, or a callback that C knows. The save fails and names the object.
+- `birnam save -o NAME FILE.st` makes a program. The definitions run at the save, and the statements of the last file run at the start.
+- An image depends on the processor, the operating system, the version of the kernel (`bn_imageVersion`) and the slots of the libraries.
+
 ## Optimization
 
 - An optimization that is more than a site, for example an inlined method, records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.
@@ -125,7 +139,7 @@ These are the agreed design decisions for the new birnam. If an older document i
 
 - The seed kernel is C. It is a start that birnam replaces later.
 - C output is for the seed and for portable builds. A running system compiles to machine code in memory.
-- A saved image, a log of changes and the seed are the ways back from a bad change.
+- A saved image, a log of changes and the seed are the ways back from a bad change. There is no log of changes yet.
 
 ## Limits
 

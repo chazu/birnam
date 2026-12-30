@@ -22,14 +22,20 @@
 
 { import: Object }
 
-ScannerContext : Object ( file line stream )
+ScannerContext : Object (
+    file line
+    text stream
+    position	"the number of characters that the scanner has read"
+)
 
 ScannerContext onFileNamed: pathName
 [
     self := super new.
     file := pathName.
     line := 1.
-    stream := file fileContents readStream.
+    text := file fileContents.
+    stream := text readStream.
+    position := 0.
 ]
 
 ScannerContext on: aString named: aName
@@ -37,17 +43,23 @@ ScannerContext on: aString named: aName
     self := super new.
     file := aName.
     line := 1.
-    stream := aString readStream.
+    text := aString.
+    stream := text readStream.
+    position := 0.
 ]
 
 ScannerContext file	[ ^file ]
 ScannerContext line	[ ^line ]
+ScannerContext position	[ ^position ]
 ScannerContext atEnd	[ ^stream atEnd ]
 ScannerContext peek	[ ^stream peek ]
 
 ScannerContext next
 [
     | c |
+    position := position + 1.
     (c := stream next) = $\n ifTrue: [line := line + 1].
     ^c
 ]
+
+ScannerContext textFrom: first to: last	[ ^text copyFrom: first to: (last min: text size) ]

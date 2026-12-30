@@ -47,10 +47,16 @@ typedef void (*bn_code)(void);		/* storage for any of the above */
 /* ---- payloads of the kernel's families ---- */
 
 struct bn_selector { size_t size;  char *elements; };		/* NUL-terminated; size excludes the NUL */
-struct bn_assoc	   { oop key, value; };
+struct bn_assoc	   { oop key, value, origin; };		/* origin: the value that a library gave it, or 0 */
 struct bn_closure  { bn_code method;  oop data;  int arity; };	/* arity < 0: arguments arrive in one _vector */
 struct bn_vector   { size_t size;  oop elements[]; };
-struct bn_vtable   { size_t tally;  oop bindings, delegate, data; };	/* data: for the use of the family */
+struct bn_vtable
+{
+  size_t tally;
+  oop bindings, delegate;
+  oop data;				/* for the use of the family */
+  oop removed;				/* a _vector with the selectors of removed methods that came from a library, or nil */
+};
 
 struct bn_error
 {
@@ -120,7 +126,8 @@ oop bn_answering(oop value);				/* a method that ignores its arguments and answe
 
 void bn_method(oop vtable, const char *selector, oop closure);	/* sends #methodAt:put: */
 
-oop bn_export(const char *name, oop value);
+oop bn_export(const char *name, oop value);		/* for a library */
+oop bn_define(const char *name, oop value);		/* the same, for a program that runs */
 oop bn_import(const char *name);			/* an _error if the name is not defined */
 oop bn_global(const char *name);			/* the _assoc that holds the value, or an _error */
 int bn_isDefined(const char *name);
@@ -133,10 +140,24 @@ const char *bn_familyName(oop object);			/* the global name of the nearest proto
 
 oop bn_load(const char *fileName);
 oop bn_require(const char *name);
+const char *bn_starting(void);				/* the name of the module that starts now, or 0 */
 const char *bn_findModule(const char *name);		/* the path name of the library, or 0 */
 int  bn_isProvided(const char *name);			/* true if a module with this name is there, or starts */
 void bn_provide(const char *name);			/* the module is there, but not from a library */
+oop  bn_modules(int fromLibraries);			/* a _vector with the names, in the order of their start */
+oop  bn_names(void);					/* a _vector with the _assoc of each global name.  Those of the kernel are first */
+size_t bn_kernelNames(void);				/* the number of names that the kernel gave */
 void bn_withdraw(const char *name);			/* the next bn_require() loads it again */
+
+/* Each library has a table with the names of its C functions, so that an image
+ * can refer to them.  The name of a method is "Family selector", and a block in
+ * it has a number after that. */
+
+struct bn_function { const char *name;  bn_code code; };
+
+void	    bn_nameFunctions(const char *module, const struct bn_function *functions);	/* the last one has the name 0 */
+const char *bn_functionName(bn_code code, const char **module);				/* or 0 */
+bn_code	    bn_functionNamed(const char *module, const char *name);			/* or 0 */
 
 /* ---- calls ---- */
 
@@ -358,6 +379,12 @@ static inline oop bn_setSlot(struct bn_place **site, oop selector, oop r, oop na
 
 void bn_initObjects(void);
 
+/* The names of the fixed slots of an object, with spaces between them.  A - in
+ * front: the object has no slots.  A * in front: its behavior belongs to it alone. */
+
+const char *bn_shape(oop object);
+oop bn_layout(oop object);			/* the object with the places of its slots, or 0 */
+
 /* ---- the flat form of functions (flat.c) ---- */
 
 /* The payload of a _flat.  It is the data of the closure that runs it. */
@@ -384,6 +411,7 @@ extern const char *bn_operations[];		/* the names of the operations and the kind
 
 oop bn_flat(const struct bn_flat *flat);
 oop bn_flatClosure(oop code);
+bn_code bn_interpreter(int arity);		/* the function that interprets a _flat with this arity */
 
 /* Continue at a position (from 1) of a call that began somewhere else.  Who
  * began it also ends it, and answers the value of bn_run(). */
@@ -405,6 +433,7 @@ struct bn_memory { char *address;  size_t size;  oop type, owner; };	/* size 0: 
 
 enum { bn_cVoid, bn_cBoolean, bn_cSigned, bn_cUnsigned, bn_cFloat, bn_cPointer, bn_cString, bn_cStructure, bn_cArray, bn_cWide= 64 };
 
+void bn_initMemory(void);
 oop  bn_memory(oop prototype, size_t size);				/* new memory */
 oop  bn_memoryAt(oop prototype, void *address, size_t size, oop owner);
 oop  bn_cStore(int kind, size_t size, oop prototype, oop value, void *place);	/* what must stay alive, or an _error */
@@ -416,6 +445,50 @@ void bn_cClear(void);							/* errno= 0 */
 int  bn_cError(void);							/* errno after the last call */
 oop  bn_cGetter(oop field);						/* closures for a field: see alien.c */
 oop  bn_cSetter(oop field);
+
+/* ---- images (image.c) ---- */
+
+/* An image is a module whose objects are in the data of the library.  Object
+ * number n is at words + n.  compiler/image writes it.
+ *
+ * A target is an object that can exist already.  Each line of its paths is a
+ * letter, a name, and in some cases a tab and a shape:
+ *
+ *   S selector			A the _assoc of a global name	R the same, and it must have a value
+ *   V the value of a name	T the vtable of that value	M the vtable of that vtable
+ *   L the layout of the value	Y the vtable of that layout	C a C function: module, tab, name
+ *
+ * The first path that leads to an object is the correct one.  If there is
+ * none, the target is the copy in the image.  If there is one, it gets the
+ * message #_updateFrom: with the copy. */
+
+union bn_word { uint64_t n;  void *p;  bn_code code; };
+
+struct bn_target { const char *paths;  uint32_t copy; };	/* copy: the number of the object, or 0 */
+struct bn_fixup	 { uint32_t word, target; };			/* this word refers to this target */
+
+enum { bn_imageVersion= 1 };			/* changes with the payloads of the kernel's families */
+
+struct bn_image
+{
+  int version;
+  union bn_word *words;
+  const char *const *modules;			/* the libraries that it needs.  The last one is 0 */
+  const char *const *contents;			/* the names of the source modules in it.  The last one is 0 */
+  const struct bn_target *targets;
+  size_t targetCount;
+  const struct bn_fixup *fixups;
+  size_t fixupCount;
+  uint32_t loaded;				/* a _vector with the objects that get #_loaded */
+  uint32_t start;				/* a _vector with a block to run at the end, or with nothing */
+};
+
+oop  bn_writeObject(oop image, oop object);	/* one word of the payload.  Answers an _error if that is not possible */
+oop  bn_writeInteger(oop image, int64_t value);
+oop  bn_writeBytes(oop image, const void *bytes, size_t size);	/* a pointer to these bytes */
+oop  bn_loadImage(const struct bn_image *image);
+void bn_initImages(void);			/* each family of the kernel gets #_writeOn: */
+extern const char bn_header[];			/* the text of this file */
 
 /* ---- the collector (collector.c) ---- */
 

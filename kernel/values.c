@@ -71,12 +71,19 @@ static oop error__file(oop closure, oop self)
   return method ? bn_text(method->file, strlen(method->file)) : bn_nil;
 }
 
+static const struct bn_function names[]=
+{
+#define NAME(FUNCTION)	{ "values." #FUNCTION, (bn_code)FUNCTION }
+  NAME(value0), NAME(value1), NAME(value2), NAME(value3), NAME(value4), NAME(valueAll), NAME(error__line), NAME(error__file), { 0, 0 }
+};
+
 static oop family(oop parent)			{ return bn_delegated(bn_vtable(parent)); }
 
 void bn_initValues(void)
 {
   oop object= bn_import("_object"), error= bn_vtable(bn_import("_error"));
   if (integerVtable) return;
+  bn_nameFunctions("kernel", names);
   bn_export("_integer",	  number(integerVtable= family(object), 0));
   bn_export("_character", number(characterVtable= family(object), 0));
   floatVtable= family(object);

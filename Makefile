@@ -8,11 +8,11 @@ OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 PYTHON	= python3
-PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien
+PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien -I compiler/image
 BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc $(PATHS)
 BIRNAM	= build/kernel/birnam
 IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc $(PATHS)
-SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st compiler/alien/*.st)
+SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st compiler/alien/*.st compiler/image/*.st)
 LIBS	= $(patsubst %.st,build/lib/%.so,$(notdir $(SOURCES)))
 TESTS	= $(patsubst tests/%.st,%,$(wildcard tests/*.st))
 COMPARE	= $(SOURCES) $(wildcard tests/*.st tests/compare/*.st)
@@ -26,6 +26,8 @@ SELF	= Object OrderedCollection Parser SendNode CCodeGenerator JoltInstruction F
 # the tests that change to the interpreter, and at how many operations
 LEAVE	= language errors stop library numbers
 LAST	= 20
+# the programs that work as an image: jolt keeps an address of machine code
+IMAGES	= $(filter-out jolt,$(TESTS))
 REJECT	= $(patsubst tests/reject/%.st,%,$(wildcard tests/reject/*.st))
 
 all : $(LIBS) kernel
@@ -34,7 +36,7 @@ kernel :
 	$(MAKE) -C kernel all
 
 test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code \
-	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%) alien-random alien-layout alien-wrap alien-zlib
+	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%) $(IMAGES:%=image-%) image-objects image-self alien-random alien-layout alien-wrap alien-zlib
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -58,6 +60,10 @@ build/lib/%.c : compiler/live/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	$(BNC) $< -o $@
 
 build/lib/%.c : compiler/alien/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
+	@mkdir -p $(@D)
+	$(BNC) $< -o $@
+
+build/lib/%.c : compiler/image/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	@mkdir -p $(@D)
 	$(BNC) $< -o $@
 
@@ -129,6 +135,29 @@ interpret-jolt-code : all
 	@$(LIVE) -n tests/live/jolt-code.st > build/live/jolt-code.int 2>&1; echo "exit $$?" >> build/live/jolt-code.int
 	@diff tests/live/jolt-code.out build/live/jolt-code.int && echo "interpreted: Jolt code in methods"
 
+# birnam save writes a program to an image, and birnam runs it.  Then images of objects of all kinds:
+# make.st writes one, and the others load it in new processes.
+
+$(IMAGES:%=image-%) : image-% : all
+	@mkdir -p build/image
+	@BIRNAM_PATH=build/lib $(BIRNAM) save $(PATHS) -o build/image/run_$* tests/$*.st
+	@BIRNAM_PATH=build/lib:build/image $(BIRNAM) run_$* > build/image/run_$*.out 2>&1; echo "exit $$?" >> build/image/run_$*.out
+	@diff $(or $(wildcard tests/image/run_$*.out),tests/$*.out) build/image/run_$*.out && echo "image: $*"
+
+image-objects : all build/alien/library.so
+	@mkdir -p build/image
+	@for each in make check again shapes "own tests/image/update" errors; do \
+	  BIRNAM_PATH=build/lib:build/image $(BIRNAM) live $(PATHS) tests/image/`echo $$each | sed 's/ /.st /'`.st 2>&1 || exit 1; done > build/image/objects.out
+	@diff tests/image/objects.out build/image/objects.out && echo "image: objects of all kinds"
+
+# The compiler compiles itself into the running system, and an image keeps the result.
+
+image-self : live-self
+	@$(LIVE) $(PURE) tests/image/self.st
+	@mkdir -p build/live && rm -f $(SELF:%=build/live/%.c)
+	@$(LIVE) build/image/compiler.so tests/live/self.st
+	@for each in $(SELF); do cmp build/live/$$each.c build/lib/$$each.c || exit 1; done; echo "image: the compiler"
+
 # C libraries: random function types, the structures of the system headers, a module from a header,
 # and zlib if this computer has it.
 
@@ -136,7 +165,7 @@ build/alien/library.so : tests/alien/library.c tests/alien/library.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -shared -fPIC $< -o $@
 
-test-clibrary live-clibrary interpret-clibrary alien-wrap : build/alien/library.so
+test-clibrary live-clibrary interpret-clibrary image-clibrary alien-wrap : build/alien/library.so
 
 SEED	= 1
 
@@ -189,4 +218,4 @@ live : all
 clean :
 	rm -rf build
 
-.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code alien-random alien-layout alien-wrap alien-zlib clean
+.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code image-objects image-self alien-random alien-layout alien-wrap alien-zlib clean
