@@ -84,6 +84,7 @@ JoltCodeGenerator clobberRegister: aRegister
 
 JoltInstruction clobbersAny	[ ^false ]
 JoltCall clobbersAny		[ ^true ]
+JoltTypedCall clobbersAny	[ ^true ]
 
 JoltCodeGenerator clobberRegisters: insn	[ insn clobbersAny ifTrue: [ccrs do: [:reg | self clobberRegister: reg]] ]
 
@@ -119,8 +120,10 @@ JoltCodeGenerator allocateTemp: words		[ ^self placeIn: temps words: words ]
 
 JoltCodeGenerator noteCall: call
 [
-    parametersSize := parametersSize max: call arity - argumentRegisters size * 8.
+    self noteStack: call arity - argumentRegisters size * 8
 ]
+
+JoltCodeGenerator noteStack: bytes	[ parametersSize := parametersSize max: bytes + 7 // 8 * 8 ]
 
 "
   | other arguments	  |
@@ -181,6 +184,76 @@ JoltCodeGenerator emitCall: call
 	    ifFalse: [self store: insn output at: sp offset: index - 1 - argumentRegisters size * 8]].
     call function reload: self.
     self call: call function output result: call output.
+]
+
+"---- calls with other types ----"
+
+"The machine has these messages: copyRegister, a register that no value and no argument uses.
+ loadFloat:size:at:offset: and storeFloat:size:at:offset:, with the number of a register.
+ callC:floats: with the address of the function."
+
+JoltCodeGenerator size: bytes load: reg at: base offset: offset
+[
+    bytes = 8 ifTrue: [^self load:  reg at: base offset: offset].
+    bytes = 4 ifTrue: [^self load4: reg at: base offset: offset].
+    bytes = 2 ifTrue: [^self load2: reg at: base offset: offset].
+    bytes = 1 ifTrue: [^self load1: reg at: base offset: offset].
+    ^self error: 'internal error: the size of a part'
+]
+
+JoltCodeGenerator size: bytes store: reg at: base offset: offset
+[
+    bytes = 8 ifTrue: [^self store:  reg at: base offset: offset].
+    bytes = 4 ifTrue: [^self store4: reg at: base offset: offset].
+    bytes = 2 ifTrue: [^self store2: reg at: base offset: offset].
+    bytes = 1 ifTrue: [^self store1: reg at: base offset: offset].
+    ^self error: 'internal error: the size of a part'
+]
+
+JoltCodeGenerator send: part from: image	"to a register or to the stack"
+[
+    | reg offset |
+    offset := image offset + part offset.
+    part place == #float ifTrue: [^self loadFloat: part number size: part size at: image base offset: offset].
+    reg := part place == #integer ifTrue: [self registerNumber: part number] ifFalse: [self copyRegister].
+    part isAddress
+	ifTrue:  [self address: reg base: image base offset: offset]
+	ifFalse: [self size: part size load: reg at: image base offset: offset].
+    part place == #stack ifTrue: [self size: part size store: reg at: sp offset: part number]
+]
+
+"The arguments on the stack are above the frame of this function."
+
+JoltCodeGenerator receive: part in: image
+[
+    | reg offset |
+    offset := image offset + part offset.
+    part place == #float ifTrue: [^self storeFloat: part number size: part size at: image base offset: offset].
+    part place == #integer
+	ifTrue:  [reg := self registerNumber: part number]
+	ifFalse: [reg := self copyRegister.  self size: part size load: reg at: fp offset: part number + 16].
+    self size: part size store: reg at: image base offset: offset
+]
+
+"The stack goes first, because the copy of an address can be long.  No register of an argument
+ changes after it has its value."
+
+JoltCodeGenerator emitTypedCall: call
+[
+    | function |
+    function := call lhs output.
+    call arguments do: [:part | part place == #stack ifTrue:  [self send: part from: call image location]].
+    call arguments do: [:part | part place == #stack ifFalse: [self send: part from: call image location]].
+    self callC: function floats: (call arguments inject: 0 into: [:n :part | part place == #float ifTrue: [n + 1] ifFalse: [n]]).
+    call results do: [:part | self receive: part in: call image location]
+]
+
+JoltCodeGenerator emitAccept: insn	[ insn parts do: [:part | self receive: part in: insn image location] ]
+
+JoltCodeGenerator emitTypedReturn: insn
+[
+    insn parts do: [:part | self send: part from: insn image location].
+    self emitEpilogue
 ]
 
 JoltCodeGenerator spill: reg to: place		[ self store: reg at: place base offset: place offset ]

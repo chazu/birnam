@@ -96,6 +96,19 @@ These are the agreed design decisions for the new birnam. If an older document i
 - A site calls the method without the check for a full stack. So each compiled function makes the check at its start (`bn_begin()`).
 - Homes use `_setjmp()`, because `setjmp()` makes system calls on macOS.
 
+## C libraries
+
+- `compiler/alien` wraps a C library. The library stays a shared library that `dlopen()` loads. `Alien library: 'libz' declarations: '...'` answers a prototype, and the text has C declarations. The prototype makes the method for a C function when a program sends its message for the first time. A program can add methods to the prototype, or replace them.
+- `birnam wrap -l libz -o Zlib.st zlib.h` writes a module with this text from a header. It uses the C preprocessor of the computer. The module itself needs neither the header nor a C compiler. The person who wraps the library adds the birnam methods to that file.
+- The grammar for C declarations is a text with rules (`CGrammar` in `CParser.st`). A program can change a rule while it runs. The parser goes over a declaration that it does not know, and keeps a list of them.
+- A pointer, a structure, an array and a variable are the same kind of object: `CData`, an address with a type. `at:` starts at 1, as in an `Array`. `+` counts elements, as in C. A null pointer is `nil`. The memory that a program makes with `new` belongs to the collector. The collector also looks into it.
+- A field of a structure is a message to its memory. It hides a message of `CData` with the same name. The messages of `CData` that start with `_` always exist.
+- The kernel changes objects to C values and back (`kernel/alien.c`). An object that is not a number, text or memory gets the message `asC:`, so a program can define how its objects go to C. A number that does not fit in its C type is an error.
+- `CConvention` has the rules for registers and stack: arm64, arm64 of Apple, and x86_64 with System V. The arguments go through an image in the frame, so Jolt needs no registers for floating-point numbers.
+- A block that goes to C becomes a C function. This function stays forever, because nobody knows how long C keeps its address. `aType callback: aBlock` answers a callback that the collector can free. If the block answers an error, C gets 0, and the call of the C function answers the error.
+- birnam does not pass `long double` (except where it is a `double`), `__int128`, complex numbers, or structures with an alignment above 8. The error names the function.
+- A callback must run on the thread that called C.
+
 ## Optimization
 
 - An optimization that is more than a site, for example an inlined method, records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.

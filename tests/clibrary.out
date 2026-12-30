@@ -1,0 +1,61 @@
+#(0 5 6 12)
+#(7 4294967295 15 'ab')
+7
+86
+-4
+3.0
+18446744073709551615
+#(false true false true)
+-1 13
+#(11.0 22.5 1.0)
+#('the first' 'second' nil)
+#(6 1 17 -3)
+#(6 0 9 -32)
+#(16909060 4 1 2.5)
+16909311
+8.0
+27
+309
+409
+15
+102
+72 24 32 64 7 5 16 12 
+#(72 7 16)
+-77
+true
+'zzzzzzzzz'
+'bczzzzzz'
+4
+#[97 98 99 122]
+99
+'abczzzzzz'
+nil
+true
+25185
+int (*[3])(const char *, ...)
+const char *const *
+#error int many(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) got 1 arguments
+#wrongType the object cannot become a value of the C type
+no error
+#wrongType the object cannot become a value of the C type
+#outOfRange the number does not fit in the C type
+#outOfRange the number does not fit in the C type
+#error birnam cannot use the result of __int128 too_long(__int128 x)
+#error the library build/alien/library has no function not_there
+#error the library build/alien/library has no function use
+#doesNotUnderstand no method for this selector
+#noElement attempt to index non-existent element
+#wrongType the object cannot become a value of the C type
+#error the size of this type is not known: struct unknown
+#error this is not C: nothing *
+#error C that cannot be used: build/alien/library:1: the grammar does not know this, near x
+#error C that cannot be used: build/alien/library:1: the size of a field is not known: struct unknown x, near struct
+true
+#doesNotUnderstand no method for this selector
+#error the block has a different number of parameters: int (struct item *item, void *data)
+'left'
+true
+10
+int (int x)
+1640
+exit 0

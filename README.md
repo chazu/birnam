@@ -15,6 +15,7 @@ You need a C compiler, GNU make and Python 3 (tested with 3.14).
 - `compiler/idc/`: the same compiler in birnam. It compiles itself.
 - `compiler/jolt/`: Jolt: S-expressions, instruction trees and machine code for arm64 and x86_64.
 - `compiler/live/`: the compiler for the running system, and the prompt.
+- `compiler/alien/`: C libraries: the grammar of C declarations, C types, calls and callbacks.
 - `lib/st80/`: the library: numbers, strings, collections and streams.
 - `tests/`: programs with their expected output.
 - `docs/decisions.md` and `docs/plan.md`: the design and the next steps.
@@ -35,5 +36,17 @@ At the prompt, a declaration changes the running system, and other text is evalu
     8
 
 An input ends at the end of a line outside of all brackets. `build/kernel/birnam live FILE.st` compiles and runs source files without C. With `-n`, the interpreter in the kernel runs all methods, and there is no machine code.
+
+To use a C library, write a module from its header:
+
+    BIRNAM_PATH=build/lib build/kernel/birnam wrap -l libz -o Zlib.st zlib.h
+
+Then its functions, constants and types are messages. `tests/alien/zlib.st` is a longer example.
+
+    > { import: Zlib }
+    > Zlib crc32: 0 : '123456789' : 9
+    3421780262
+    > Zlib z_stream new
+    struct z_stream_s at 0x... (next_in: nil avail_in: 0 ...)
 
 `BIRNAM_TRACE=1` prints each failure with its calls.

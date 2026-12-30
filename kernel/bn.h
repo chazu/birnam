@@ -202,6 +202,7 @@ struct bn_context
   struct bn_handler *handlers;
   struct bn_home *homes;
   uintptr_t serial;
+  oop pending;					/* the _error of a callback, or 0.  It answers the call of the C function */
 };
 
 struct bn_context *bn_context(void);
@@ -395,6 +396,26 @@ void *bn_codeAllocate(size_t size);		/* memory that the processor can execute.  
 void  bn_codeWrite(void *to, const void *from, size_t size);	/* the only way to change it */
 void  bn_codeFree(void *code);
 size_t bn_codeSize(void);			/* the number of bytes in use */
+
+/* ---- the memory of C programs (alien.c) ---- */
+
+struct bn_memory { char *address;  size_t size;  oop type, owner; };	/* size 0: not known.  owner keeps the memory alive */
+
+/* The kinds of C types.  A string is a pointer whose value in birnam is a copy of the text. */
+
+enum { bn_cVoid, bn_cBoolean, bn_cSigned, bn_cUnsigned, bn_cFloat, bn_cPointer, bn_cString, bn_cStructure, bn_cArray, bn_cWide= 64 };
+
+oop  bn_memory(oop prototype, size_t size);				/* new memory */
+oop  bn_memoryAt(oop prototype, void *address, size_t size, oop owner);
+oop  bn_cStore(int kind, size_t size, oop prototype, oop value, void *place);	/* what must stay alive, or an _error */
+oop  bn_cLoad(int kind, size_t size, oop prototype, const void *place);
+oop  bn_cResult(int kind, size_t size, oop prototype, const void *place);	/* the same, and it keeps errno */
+void bn_cAnswer(int kind, size_t size, oop prototype, oop value, void *place);	/* from a block to C */
+void bn_cLeave(struct bn_frame *frame);					/* bn_leave(), for machine code */
+void bn_cClear(void);							/* errno= 0 */
+int  bn_cError(void);							/* errno after the last call */
+oop  bn_cGetter(oop field);						/* closures for a field: see alien.c */
+oop  bn_cSetter(oop field);
 
 /* ---- the collector (collector.c) ---- */
 

@@ -17,8 +17,8 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Free the machine code of methods that nothing uses
    - [x] Sites: direct slot access and inline caches, in C and in machine code
 5. C libraries
-   - [ ] Typed calls in Jolt: floating point, structures, `...`
-   - [ ] `alien`: a grammar for C declarations, and wrapper modules
+   - [x] Typed calls and callbacks in machine code: floating point, structures, `...`
+   - [x] `alien`: a grammar for C declarations, and wrapper modules
 6. Images
    - [ ] Write the objects as a shared library, and load it into a running system
 7. After the first version

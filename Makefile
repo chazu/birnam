@@ -8,11 +8,11 @@ OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 PYTHON	= python3
-PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live
+PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien
 BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc $(PATHS)
 BIRNAM	= build/kernel/birnam
 IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc $(PATHS)
-SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st)
+SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st compiler/alien/*.st)
 LIBS	= $(patsubst %.st,build/lib/%.so,$(notdir $(SOURCES)))
 TESTS	= $(patsubst tests/%.st,%,$(wildcard tests/*.st))
 COMPARE	= $(SOURCES) $(wildcard tests/*.st tests/compare/*.st)
@@ -34,7 +34,7 @@ kernel :
 	$(MAKE) -C kernel all
 
 test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code \
-	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%)
+	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%) alien-random alien-layout alien-wrap alien-zlib
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -54,6 +54,10 @@ build/lib/%.c : compiler/jolt/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	$(BNC) $< -o $@
 
 build/lib/%.c : compiler/live/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
+	@mkdir -p $(@D)
+	$(BNC) $< -o $@
+
+build/lib/%.c : compiler/alien/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	@mkdir -p $(@D)
 	$(BNC) $< -o $@
 
@@ -125,6 +129,39 @@ interpret-jolt-code : all
 	@$(LIVE) -n tests/live/jolt-code.st > build/live/jolt-code.int 2>&1; echo "exit $$?" >> build/live/jolt-code.int
 	@diff tests/live/jolt-code.out build/live/jolt-code.int && echo "interpreted: Jolt code in methods"
 
+# C libraries: random function types, the structures of the system headers, a module from a header,
+# and zlib if this computer has it.
+
+build/alien/library.so : tests/alien/library.c tests/alien/library.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -shared -fPIC $< -o $@
+
+test-clibrary live-clibrary interpret-clibrary alien-wrap : build/alien/library.so
+
+SEED	= 1
+
+alien-random : all
+	@mkdir -p build/alien
+	@PYTHONDONTWRITEBYTECODE=1 $(PYTHON) tests/alien/generate.py build/alien 80 $(SEED)
+	@$(CC) -w -shared -fPIC build/alien/random.c -o build/alien/librandom.so
+	@$(LIVE) build/alien/random.st && echo "alien: functions with random types"
+
+alien-layout : all
+	@mkdir -p build/alien
+	@test "`$(LIVE) tests/alien/layout.st`" = true && $(CC) -D_GNU_SOURCE -fsyntax-only build/alien/layout.c && echo "alien: the structures of the system headers"
+
+alien-wrap : all
+	@mkdir -p build/alien
+	@BIRNAM_PATH=build/lib $(BIRNAM) wrap -l build/alien/library -o build/alien/Wrapped.st -c -Itests/alien library.h
+	@$(LIVE) -I build/alien tests/alien/wrapped.st > build/alien/wrapped.out && diff tests/alien/wrapped.out build/alien/wrapped.out && echo "alien: a module from a header"
+
+alien-zlib : all
+	@mkdir -p build/alien
+	@if echo '#include <zlib.h>' | $(CC) -E - > /dev/null 2>&1; then \
+	  BIRNAM_PATH=build/lib $(BIRNAM) wrap -l libz -o build/alien/Zlib.st zlib.h zconf.h && \
+	  $(LIVE) -I build/alien tests/alien/zlib.st > build/alien/zlib.out && diff tests/alien/zlib.out build/alien/zlib.out && echo "alien: zlib"; \
+	else echo "alien: this computer has no zlib.h"; fi
+
 # The compiler replaces its own methods two times, and then compiles some files.
 
 live-self : all
@@ -152,4 +189,4 @@ live : all
 clean :
 	rm -rf build
 
-.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code clean
+.PHONY : all kernel bench test test-kernel run live live-prompt live-jolt-code live-free live-self interpret-jolt-code alien-random alien-layout alien-wrap alien-zlib clean

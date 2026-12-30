@@ -157,9 +157,33 @@ JoltX86_64 leave			[ code byte: 16rC9; byte: 16rC3 ]	"rsp := rbp, pop rbp, ret"
 
 JoltX86_64 call: function result: d
 [
-    self move: rax integer: 0; rex: 0 reg: 0 rm: function encoding.
+    self callC: function floats: 0; move: d from: rax
+]
+
+JoltX86_64 callC: function floats: n
+[
+    self move: rax integer: n; rex: 0 reg: 0 rm: function encoding.
     code byte: 16rFF.
-    self modReg: 2 rm: function encoding; move: d from: rax
+    self modReg: 2 rm: function encoding
+]
+
+"---- calls with other types ----"
+
+JoltX86_64 copyRegister					[ ^rax ]
+JoltX86_64 address: d base: b offset: offset		[ self lea: d at: b offset: offset ]
+
+"movsd or movss.  The prefix is before the rex byte."
+
+JoltX86_64 loadFloat: number size: bytes at: b offset: offset
+[
+    code byte: (bytes = 8 ifTrue: [16rF2] ifFalse: [16rF3]).
+    self insn: 16r0F10 reg: number base: b encoding offset: offset wide: 0
+]
+
+JoltX86_64 storeFloat: number size: bytes at: b offset: offset
+[
+    code byte: (bytes = 8 ifTrue: [16rF2] ifFalse: [16rF3]).
+    self insn: 16r0F11 reg: number base: b encoding offset: offset wide: 0
 ]
 
 "---- operations with three registers ----"
@@ -198,6 +222,9 @@ JoltX86_64Grammar := [
 	at: #VOID add: #(brz   	 REG	)	do: [:op :gen | gen ifZero: op lhs output jump: op destination];
 	at: #VOID add: #(brnz  	 REG	)	do: [:op :gen | gen ifNotZero: op lhs output jump: op destination];
 	at: #VOID add: #(parami4 	)	do: nil;
+	at: #VOID add: #(callc 	 REG	)	do: [:op :gen | gen emitTypedCall: op];
+	at: #VOID add: #(accept 	)	do: [:op :gen | gen emitAccept: op];
+	at: #VOID add: #(retc		)	do: [:op :gen | gen emitTypedReturn: op];
 	at: #REG  add: #(cnsti4	 	)	do: [:op :gen | gen move: op output integer: op arg];
 	at: #REG  add: #(addrlp4 	)	do: [:op :gen | gen lea: op output at: op arg base offset: op arg offset];
 	at: #REG  add: #(indiri1 REG	)	do: [:op :gen | gen load1: op output at: op lhs output offset: 0];

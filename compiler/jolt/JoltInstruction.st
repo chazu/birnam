@@ -449,6 +449,76 @@ JoltLabel position: anInteger
 
 JoltLabel assertKnown			[ position isNil ifTrue: [^self error: 'a goto has no label'] ]
 
+"---- calls with other types ----"
+
+"The arguments and the results of a C function can be floating-point numbers and structures.  Then
+ they are not values of instructions.  They are in a JoltLocal, the image, and each JoltPart says
+ how one piece of the image moves to or from a register or the stack."
+
+JoltPart : Object (
+    place	"#integer or #float: a register.  #stack"
+    number	"of the register, or the offset in the arguments on the stack"
+    size	"in bytes"
+    offset	"in the image"
+    isAddress	"true if the address of this place in the image moves, and not its contents"
+)
+
+JoltPart place: aSymbol number: anInteger size: bytes offset: inImage
+[
+    self := self new.
+    place := aSymbol.
+    number := anInteger.
+    size := bytes.
+    offset := inImage.
+    isAddress := false.
+]
+
+JoltPart beAddress	[  isAddress := true ]
+JoltPart isAddress	[ ^isAddress ]
+JoltPart place		[ ^place ]
+JoltPart number		[ ^number ]
+JoltPart size		[ ^size ]
+JoltPart offset		[ ^offset ]
+JoltPart printOn: aStream
+[
+    aStream nextPutAll: place; space; print: number; nextPut: $/; print: size; nextPut: $@; print: offset.
+    isAddress ifTrue: [aStream nextPutAll: ' address']
+]
+
+
+"The parts of the arguments go out, the function at the address lhs runs, and the results come in."
+
+JoltTypedCall : JoltSink ( image arguments results stackSize )
+
+JoltTypedCall function: anInsn image: aLocal arguments: parts stackSize: bytes results: others
+[
+    self := self lhs: anInsn.
+    image := aLocal.
+    arguments := parts.
+    stackSize := bytes.
+    results := others.
+]
+
+JoltTypedCall image			[ ^image ]
+JoltTypedCall arguments			[ ^arguments ]
+JoltTypedCall results			[ ^results ]
+JoltTypedCall stackSize			[ ^stackSize ]
+
+"In a function that C calls: the arguments come in, right after ENTER.  Or the results go out, and
+ the function returns."
+
+JoltTransfer : JoltStatement ( image parts )
+
+JoltTransfer image: aLocal parts: aCollection
+[
+    self := self new.
+    image := aLocal.
+    parts := aCollection.
+]
+
+JoltTransfer image			[ ^image ]
+JoltTransfer parts			[ ^parts ]
+
 "---- the instructions ----"
 
 "The names are from machines with 32 bits, but a value has 64 bits.  Only the instructions that use
@@ -491,6 +561,10 @@ GTI4    : JoltBinary ()	GTI4    name [ ^#gti4	 ]
 
 CALLI4	: JoltCall ()	CALLI4	name [ ^#calli4	 ]
 
+CALLC	: JoltTypedCall ()	CALLC	name [ ^#callc	 ]
+ACCEPT	: JoltTransfer ()	ACCEPT	name [ ^#accept	 ]
+RETC	: JoltTransfer ()	RETC	name [ ^#retc	 ]
+
 ENTER   : JoltStatement ()		ENTER   name [ ^#enter	 ]
 RETV    : JoltStatement ()		RETV    name [ ^#retv	 ]
 RETI4   : JoltSink ()			RETI4   name [ ^#reti4	 ]
@@ -526,6 +600,12 @@ JoltCall reduceTo: aSymbol in: aGrammar for: gen
     2 to: arguments size do: [:i | ((arguments at: i) reduceTo: #REG in: aGrammar for: gen) ifFalse: [^false]].
     gen noteCall: self.
     ^true
+]
+
+JoltTypedCall reduceTo: aSymbol in: aGrammar for: gen
+[
+    gen noteStack: stackSize.
+    ^super reduceTo: aSymbol in: aGrammar for: gen
 ]
 
 "A pattern is the symbol REG, or an Array with the name of an instruction and patterns for its values."

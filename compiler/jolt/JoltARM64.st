@@ -171,6 +171,22 @@ JoltARM64 leave
 
 JoltARM64 call: function result: d	[ self blrR: function; move: d from: x0 ]
 
+"---- calls with other types ----"
+
+JoltARM64 copyRegister					[ ^self registerNumber: 17 ]	"x16 can hold an address"
+JoltARM64 address: d base: b offset: offset		[ self addR: d R: b integer: offset ]
+JoltARM64 callC: function floats: n			[ self blrR: function ]
+
+JoltARM64 loadFloat: number size: bytes at: b offset: offset
+[
+    self memory: (bytes = 8 ifTrue: [16rFD400000] ifFalse: [16rBD400000]) size: bytes t: (self registerNumber: number) n: b offset: offset
+]
+
+JoltARM64 storeFloat: number size: bytes at: b offset: offset
+[
+    self memory: (bytes = 8 ifTrue: [16rFD000000] ifFalse: [16rBD000000]) size: bytes t: (self registerNumber: number) n: b offset: offset
+]
+
 "---- the choice of instructions ----"
 
 JoltARM64 return: reg			[ self move: x0 from: reg; emitEpilogue ]
@@ -198,6 +214,9 @@ JoltARM64Grammar := [
 	at: #VOID add: #(brz   	 REG	)	do: [:op :gen | gen ifZero: op lhs output jump: op destination];
 	at: #VOID add: #(brnz  	 REG	)	do: [:op :gen | gen ifNotZero: op lhs output jump: op destination];
 	at: #VOID add: #(parami4 	)	do: nil;
+	at: #VOID add: #(callc 	 REG	)	do: [:op :gen | gen emitTypedCall: op];
+	at: #VOID add: #(accept 	)	do: [:op :gen | gen emitAccept: op];
+	at: #VOID add: #(retc		)	do: [:op :gen | gen emitTypedReturn: op];
 	at: #REG  add: #(cnsti4	 	)	do: [:op :gen | gen move: op output integer: op arg];
 	at: #REG  add: #(addrlp4 	)	do: [:op :gen | gen addR: op output R: op arg base integer: op arg offset];
 	at: #REG  add: #(indiri1 REG	)	do: [:op :gen | gen load1: op output at: op lhs output offset: 0];

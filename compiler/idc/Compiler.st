@@ -46,7 +46,7 @@ KernelNames :=
 [
     #('nil' 'true' 'false' 'retry' 'Object'
       '_object' '_vtable' '_selector' '_assoc' '_closure' '_vector' '_error'
-      '_integer' '_character' '_float' '_string' '_byteArray' '_block' '_arguments')
+      '_integer' '_character' '_float' '_string' '_byteArray' '_block' '_memory' '_arguments')
 ]
 
 Compiler withSearchPaths: aCollection
