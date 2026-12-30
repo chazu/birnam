@@ -1,0 +1,216 @@
+/* bn.h -- the seed kernel of birnam.
+ *
+ * Rules:
+ *
+ *   1. An oop is the address of a payload.  The word before the payload holds
+ *      the vtable.  There are no tagged integers.  The word 0 is not an object:
+ *      a send to it fails.  "nothing" is the object bn_nil.
+ *   2. Only the methods of a family know what is in its payloads.  The kernel
+ *      knows the families that it needs for dispatch, and no others.
+ *   3. Every value that crosses a send is an oop, and every method is called
+ *      through a pointer of exactly its own type.
+ *   4. Code calls the kernel's policies through the struct "bn".  A running
+ *      system can replace each pointer in it.
+ *   5. A failure is a value: an _error that the send answers.  A handler sees
+ *      it first, while the calls that led to it are still active.
+ *   6. The state of a computation is in its bn_context, never in a global
+ *      variable, so that there can be more than one computation.
+ */
+
+#pragma once
+
+#include <setjmp.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* struct bn_object is never defined, so the compiler rejects an integer or a
+ * C string as an oop. */
+
+typedef struct bn_object *oop;
+
+/* ---- methods ---- */
+
+/* closure: the _closure that holds this method (and its data) */
+
+typedef oop (*bn_method0)(oop closure, oop self);
+typedef oop (*bn_method1)(oop closure, oop self, oop a);
+typedef oop (*bn_method2)(oop closure, oop self, oop a, oop b);
+typedef oop (*bn_method3)(oop closure, oop self, oop a, oop b, oop c);
+typedef oop (*bn_method4)(oop closure, oop self, oop a, oop b, oop c, oop d);
+typedef oop (*bn_method5)(oop closure, oop self, oop a, oop b, oop c, oop d, oop e);
+typedef oop (*bn_method6)(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f);
+typedef oop (*bn_method7)(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g);
+typedef oop (*bn_method8)(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h);
+
+typedef void (*bn_code)(void);		/* storage for any of the above */
+
+/* ---- payloads of the kernel's families ---- */
+
+struct bn_selector { size_t size;  char *elements; };		/* NUL-terminated; size excludes the NUL */
+struct bn_assoc	   { oop key, value; };
+struct bn_closure  { bn_code method;  oop data;  int arity; };	/* arity < 0: arguments arrive in one _vector */
+struct bn_vector   { size_t size;  oop elements[]; };
+struct bn_vtable   { size_t tally;  oop bindings, delegate, data; };	/* data: for the use of the family */
+
+struct bn_error
+{
+  oop kind, message;			/* selectors */
+  oop selector, receiver;		/* of the send that failed, or nil */
+  struct bn_methodinfo *method;		/* the method that ran, or 0 */
+  int line;
+};
+
+/* ---- the replaceable part ---- */
+
+struct bn_kernel
+{
+  oop (*bind)(oop selector, oop receiver);	/* answers the _closure to call, never 0 */
+  oop (*send0)(oop selector, oop receiver);
+  oop (*send1)(oop selector, oop receiver, oop a);
+  oop (*send2)(oop selector, oop receiver, oop a, oop b);
+  oop (*send3)(oop selector, oop receiver, oop a, oop b, oop c);
+  oop (*send4)(oop selector, oop receiver, oop a, oop b, oop c, oop d);
+  oop (*send5)(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e);
+  oop (*send6)(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, oop f);
+  oop (*send7)(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, oop f, oop g);
+  oop (*send8)(oop selector, oop receiver, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h);
+  void *(*pointers)(size_t size);		/* zeroed memory that can hold oops, or 0 */
+  void *(*bytes)(size_t size);			/* zeroed memory that never holds oops, or 0 */
+  void (*pause)(void);				/* runs at a check when the limit is up; see bn_requestPause() */
+};
+
+extern struct bn_kernel bn;
+
+/* Set bn.pointers and bn.bytes first, or keep the default (calloc).  A
+ * collector must accept pointers one word past the start of a block. */
+
+void bn_init(void);
+
+/* ---- objects ---- */
+
+extern oop bn_nil, bn_true, bn_false;
+extern oop bn_retry;					/* an answer of a handler: look up the message again */
+
+oop   bn_vtable(oop object);				/* 0 for the word 0 */
+int   bn_isKindOf(oop object, oop vtable);
+oop   bn_alloc(oop vtable, size_t size);		/* a payload of zero bytes */
+oop   bn_delegated(oop vtable);				/* a new, empty vtable */
+void *bn_pointers(size_t size);				/* stops the program if there is no memory */
+void *bn_bytes(size_t size);
+
+oop bn_intern(const char *string);			/* the unique _selector with this name */
+const char *bn_string(oop selector);
+oop bn_vector(size_t size, const oop *elements);	/* elements may be 0: filled with nil */
+
+oop bn_closure0(bn_method0 method, oop data);
+oop bn_closure1(bn_method1 method, oop data);
+oop bn_closure2(bn_method2 method, oop data);
+oop bn_closure3(bn_method3 method, oop data);
+oop bn_closure4(bn_method4 method, oop data);
+oop bn_closure5(bn_method5 method, oop data);
+oop bn_closure6(bn_method6 method, oop data);
+oop bn_closure7(bn_method7 method, oop data);
+oop bn_closure8(bn_method8 method, oop data);
+oop bn_collector(bn_method1 method, oop data);		/* accepts any number of arguments, in a _vector */
+oop bn_answering(oop value);				/* a method that ignores its arguments and answers value */
+
+void bn_method(oop vtable, const char *selector, oop closure);	/* sends #methodAt:put: */
+
+oop bn_export(const char *name, oop value);
+oop bn_import(const char *name);			/* an _error if the name is not defined */
+oop bn_load(const char *fileName);			/* runs bn_module() of a shared library */
+
+/* ---- calls ---- */
+
+/* A send is bn.send1(selector, receiver, a).  To call a closure that is bound: */
+
+oop bn_call0(oop closure, oop self);
+oop bn_call1(oop closure, oop self, oop a);
+oop bn_call2(oop closure, oop self, oop a, oop b);
+oop bn_call3(oop closure, oop self, oop a, oop b, oop c);
+oop bn_call4(oop closure, oop self, oop a, oop b, oop c, oop d);
+oop bn_call5(oop closure, oop self, oop a, oop b, oop c, oop d, oop e);
+oop bn_call6(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f);
+oop bn_call7(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g);
+oop bn_call8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f, oop g, oop h);
+oop bn_apply(oop closure, oop self, oop arguments);	/* arguments is a _vector */
+
+void bn_flush(oop selector);				/* forget cached methods; 0: all of them */
+
+/* ---- the state of one computation ---- */
+
+struct bn_methodinfo { const char *name, *type, *file;  int line; };
+
+struct bn_frame	  { struct bn_frame *caller;  struct bn_methodinfo *info;  int line; };
+struct bn_handler { struct bn_handler *outer;  oop handler; };
+
+struct bn_home					/* where a non-local return arrives */
+{
+  struct bn_home *outer;
+  uintptr_t serial;
+  struct bn_frame *frame;
+  struct bn_handler *handlers;
+  uintptr_t floor;
+  oop result;
+  jmp_buf jump;
+};
+
+struct bn_context
+{
+  uintptr_t limit;				/* a check stops below this address.  Another thread may raise it */
+  uintptr_t floor;				/* the limit while there is no request to pause */
+  uintptr_t low;				/* the lowest address of the stack */
+  struct bn_frame *frame;
+  struct bn_handler *handlers;
+  struct bn_home *homes;
+  uintptr_t serial;
+};
+
+struct bn_context *bn_context(void);
+void bn_useContext(struct bn_context *context);
+void bn_initContext(struct bn_context *context, void *low);
+
+/* Every bind makes this check, and a loop must make it at its end.  It finds a
+ * full stack, and it is a point where a computation can stop. */
+
+int  bn_check(void);				/* false if the stack is full */
+void bn_requestPause(struct bn_context *context);
+
+/* frame.line= 12;  records the current line */
+
+void bn_enter(struct bn_frame *frame, struct bn_methodinfo *info);
+void bn_leave(struct bn_frame *frame);
+
+/*   struct bn_home home;
+ *   bn_openHome(&home);
+ *   if (setjmp(home.jump)) return home.result;	 (bn_return has closed it)
+ *   ...
+ *   bn_closeHome(&home);			 before each ordinary return
+ *
+ * bn_return() returns only if the home is not active: it answers an _error. */
+
+void bn_openHome(struct bn_home *home);
+void bn_closeHome(struct bn_home *home);
+oop  bn_return(struct bn_home *home, uintptr_t serial, oop value);
+
+/* ---- failures ---- */
+
+/* Makes an _error and sends #handle: to each handler, newest first, until one
+ * answers something else than the _error.  That answer is the value of the
+ * operation that failed.  While a handler runs, only the outer ones are active. */
+
+oop  bn_fail(const char *kind, const char *message, oop selector, oop receiver);
+int  bn_isError(oop object);
+void bn_pushHandler(struct bn_handler *handler, oop object);
+void bn_popHandler(struct bn_handler *handler);
+
+/* ---- ordinary objects (object.c) ---- */
+
+/* The kernel does not know how these store their slots.  Compiled code uses
+ * the messages #_slotAt: and #_slotAt:put:, and so must everything else. */
+
+void bn_initObjects(void);
+
+/* ---- the collector (collector.c) ---- */
+
+void bn_useCollector(void);			/* call it first in main() */

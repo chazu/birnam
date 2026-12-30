@@ -1,0 +1,29 @@
+# Plan
+
+The source of the reused code is the `learning-dec-26` branch of `idst-with-history`. Below, "idst" means that branch.
+
+1. Kernel and first compiler
+   - [x] C kernel in `kernel/`, with tests
+   - [ ] The Python compiler from idst writes C for this kernel
+2. Library and compiler
+   - [ ] Move `st80`, and change it for `nil`, `false`, integers and slots
+   - [ ] Move `idc`, until it compiles itself and gives the same output
+3. Live prompt
+   - [ ] Move Jolt and its machine code generators
+   - [ ] Compile Pepsi methods to Jolt in memory
+4. Speed
+   - [ ] Flat form of a method, and an interpreter that can start at any position
+   - [ ] Record of assumptions, direct slot access and inline caches
+5. C libraries
+   - [ ] Typed calls in Jolt: floating point, structures, `...`
+   - [ ] `alien`: a grammar for C declarations, and wrapper modules
+6. Images
+   - [ ] Write the objects as a shared library, and load it into a running system
+7. After the first version
+   - [ ] Optimizer with deoptimization
+   - [ ] Coroutines, first on one thread and then on several
+   - [ ] A kernel in birnam
+
+## Use from the git history
+
+The commit `f74761dd` has the earlier birnam. Its modules (`id`, `peg`, `lang`, `compiler-ir`, `compiler-c`) and its tests describe behavior that is still correct in many cases. Their syntax is different, so they are a reference and not a source.

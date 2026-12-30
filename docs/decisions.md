@@ -1,0 +1,68 @@
+# Decisions
+
+These are the agreed design decisions for the new birnam. If an older document in the git history says something else, this file is correct.
+
+## Goals
+
+- The system is live. As much of it as possible can change while it runs.
+- It is fast, with a method cache, and later an optimizer with deoptimization.
+- It can open any C library, and the `alien` module can build a birnam module that wraps it.
+- An image is a shared library.
+- Coroutines with their own stacks come after the first version. The kernel must not prevent them.
+
+## Language
+
+- birnam is prototype-based.
+- The syntax is Pepsi, with small changes.
+- A definition such as `Point x [ ^x ]` is a message to `Point`. It works at a prompt and in a file. It changes the behavior that `Point` shares with its clones.
+- To define a method for one object only, send `_own` to the object first.
+- `clone` copies the slots. A clone shares the behavior of the original.
+- `{ ... }` will hold Jolt expressions. C blocks stay during the bootstrap.
+
+## Slots
+
+- An object can get new slots while it exists. They are in extra storage, which one hidden word in the object refers to. The object keeps its identity.
+- Only the object's family knows about the hidden word and about the place of each slot. Everything else uses messages: `_slotAt:`, `_slotAt:put:`, `_slotNames`, `_addSlot:`, `_slots:`, `clone` and `_own`. A family can replace each of them.
+- In a method, a slot name means `self _slotAt: #name`. It does not mean the getter `self name`, because a getter such as `x [ ^x ]` would then call itself.
+- Compiled code can read a slot directly only if it records the assumption that the family uses the standard storage. A change of the family removes that code from use.
+
+## Objects
+
+- An oop is the address of a payload. The word before the payload is the vtable.
+- There are no tagged integers. Compiled code can use raw numbers for temporary values.
+- `nil` is an object, and is not `false`. In `ifTrue:` and similar messages, `nil` behaves as false. New slots contain `nil`. The word 0 is an error.
+- Every value that crosses a send is an oop. Raw C values stay inside methods.
+
+## Sends
+
+- All code calls `bind` and `send` through pointers that the running system can change.
+- A family can supply its own `lookup:for:`. The search for `lookup:for:` itself is direct.
+- The cache holds only the answers of the default lookup. The answers of another lookup go to the cache only if that lookup declares what they depend on.
+
+## Errors
+
+- An error is an object that a send answers. It records its kind, the selector, the receiver and the source position.
+- A handler runs first, while the calls that led to the error are still active. It can give another answer, correct the program and try the send again, leave through a non-local return, or do nothing.
+- An error answers itself to messages that it does not understand.
+
+## Optimization
+
+- Each optimization records its assumption in a word in memory. Compiled code checks that word after each operation that can run unknown code.
+- If the assumption is false, the code gives its values and its position to an interpreter, which continues in the middle of the method.
+- The same method works for C code and for Jolt machine code.
+
+## Concurrency
+
+- The state of a computation is in a `bn_context`: the stack limit, the frames, the handlers and the homes of non-local returns.
+- Each send, and the end of each loop, checks the stack limit. A request to pause raises the limit, so one check serves both.
+- Stacks do not move, because C code can hold addresses in them.
+
+## Seed
+
+- The seed kernel is C. It is a start that birnam replaces later.
+- C output is for the seed and for portable builds. A running system compiles to machine code in memory.
+- A saved image, a log of changes and the seed are the ways back from a bad change.
+
+## Limits
+
+These parts cannot change in a running system: the processor and the operating system, the object header and the calling convention (a new image can change them), and a method call that already runs.
