@@ -23,7 +23,7 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Write the objects as a shared library, and load it into a running system
 7. After the first version
    - [ ] Optimizer with deoptimization, and a record of assumptions for it
-   - [ ] Run new methods in the interpreter, and make machine code only for those that run often
+   - [x] Run new methods in the interpreter, and make machine code only for those that run often
    - [ ] Coroutines, first on one thread and then on several
    - [ ] A kernel in birnam
 

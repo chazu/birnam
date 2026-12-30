@@ -1,10 +1,11 @@
 { import: st80 }
 { import: LiveCompiler }
 
-"birnam live [-I DIRECTORY]... [-i] [-n] [-l N] [FILE]...: compile the files into the running system, and
- run them.  A file with the suffix .so is a library or an image.  Without a file, or with -i, read declarations and statements from the terminal.  With -n,
- do not make machine code: the kernel's interpreter runs all methods.  With -l N, which is for tests, the
- interpreter continues each method before its operation N."
+"birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-l N] [FILE]...: compile the files into the running system,
+ and run them.  A file with the suffix .so is a library or an image.  Without a file, or with -i, read
+ declarations and statements from the terminal.  The kernel's interpreter runs new methods, and a method
+ gets machine code when it has run often.  -m N: after N calls.  -m 0: at once.  -n: never.  With -l N,
+ which is for tests, the interpreter continues each method before its operation N."
 
 { include <stdio.h> }
 { include <stdlib.h> }
@@ -193,8 +194,9 @@ LiveCommand run: arguments
     GetOpt new
 	at: $I put: [:option :path | paths add: path];
 	at: $i put: [:option | interactive := true];
-	at: $n put: [:option | LiveMachineCode := false];
-	at: $l put: [:option :number | (FlatLeave := number asInteger) isNil ifTrue: [self usage]];
+	at: $n put: [:option | LiveSystem machineCodeAfter: nil];
+	at: $m put: [:option :number | number asInteger isNil ifTrue: [self usage].  LiveSystem machineCodeAfter: number asInteger];
+	at: $l put: [:option :number | LiveSystem machineCodeAfter: 0.  (FlatLeave := number asInteger) isNil ifTrue: [self usage]];
 	at: $? put: [:option | self usage];
 	default: [:file | files add: file];
 	parse: arguments.
@@ -213,6 +215,6 @@ LiveCommand run: arguments
 
 LiveCommand usage
 [
-    'usage: birnam live [-I DIRECTORY]... [-i] [-n] [-l N] [FILE]...' putError.
+    'usage: birnam live [-I DIRECTORY]... [-i] [-n] [-m N] [-l N] [FILE]...' putError.
     Smalltalk quit: 2
 ]

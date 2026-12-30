@@ -36,7 +36,7 @@ At the prompt, a declaration changes the running system, and other text is evalu
     > (p + p) y
     8
 
-An input ends at the end of a line outside of all brackets. `build/kernel/birnam live FILE.st` compiles and runs source files without C. With `-n`, the interpreter in the kernel runs all methods, and there is no machine code.
+An input ends at the end of a line outside of all brackets. `build/kernel/birnam live FILE.st` compiles and runs source files without C. New methods run in an interpreter, and get machine code when they have run often.
 
 To use a C library, write a module from its header:
 

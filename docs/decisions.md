@@ -73,7 +73,9 @@ These are the agreed design decisions for the new birnam. If an older document i
 - `FlatTranslator` makes Jolt instruction trees from the flat form, and Jolt makes machine code for arm64 or x86_64. The processor is chosen when the program runs.
 - Each function keeps all its values in one block of its stack frame. So the state is complete between two operations, and an interpreter can continue there.
 - The kernel has the interpreter for the flat form (`kernel/flat.c`). It uses the same frame, home and locations as machine code. So machine code can call `bn_run()` with a position at any operation, and answer its result.
-- `birnam live -n` makes no machine code: the interpreter runs all methods. `birnam live -l N` leaves the machine code of each method at its operation N. The tests use both.
+- New functions run in the interpreter. It counts the calls and the ends of loops of each function. After 1000 of them, it asks the live compiler for machine code (`bn.hot`). A program can change the limit: `LiveSystem machineCodeAfter: 100`. The compiler of birnam loads its own source 3 times faster with this rule than with machine code at once.
+- A loop does not wait for the next call. It gets a function that continues at this position with the locations, the frame and the home of the interpreter (`LoopTranslator`).
+- `birnam live -m N` sets the limit, `-m 0` makes machine code at once, and `-n` makes none. `-l N` leaves the machine code of each method at its operation N. The tests use all of them.
 - The data of each closure is a `_flat` object of the kernel. It keeps the `FlatCode`, the machine code and the literals in memory. When nothing refers to it, the collector frees the machine code. A method that runs refers to its closure, so its code stays.
 - An `{ import: X }` in live source loads `X.so`. If there is no library with this name, it compiles `X.st`.
 - A new definition of a prototype changes the existing one if the base is the same and no slot is missing. Then all clones get the new slots. Otherwise there is a new prototype, and the compiler writes a message.

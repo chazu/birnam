@@ -36,7 +36,7 @@ kernel :
 	$(MAKE) -C kernel all
 
 test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-free live-self interpret-jolt-code \
-	$(TESTS:%=interpret-%) $(LEAVE:%=leave-%) $(IMAGES:%=image-%) image-objects image-self alien-random alien-layout alien-wrap alien-zlib
+	$(TESTS:%=interpret-%) $(TESTS:%=hot-%) $(LEAVE:%=leave-%) $(IMAGES:%=image-%) image-objects image-self alien-random alien-layout alien-wrap alien-zlib
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -97,12 +97,19 @@ $(COMPARE:%=compare-%) : compare-% : all
 	@cmp build/compare/$*.bnc.c build/compare/$*.idc.c && echo "same: $*"
 
 # The live compiler must give the same results as the C compiler.  The output is in tests/live if
-# the text of an error at the end is different.
+# the text of an error at the end is different.  Here each function has machine code at once.
 
 $(TESTS:%=live-%) : live-% : all
 	@mkdir -p build/live
-	@$(LIVE) tests/$*.st > build/live/$*.out 2>&1; echo "exit $$?" >> build/live/$*.out
+	@$(LIVE) -m 0 tests/$*.st > build/live/$*.out 2>&1; echo "exit $$?" >> build/live/$*.out
 	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.out && echo "live: $*"
+
+# Each function gets machine code after its first call, and each loop after its first round.
+
+$(TESTS:%=hot-%) : hot-% : all
+	@mkdir -p build/live
+	@$(LIVE) -m 1 tests/$*.st > build/live/$*.hot 2>&1; echo "exit $$?" >> build/live/$*.hot
+	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.hot && echo "live: $* changes to machine code"
 
 # The interpreter runs all methods, or it continues methods that began in machine code.
 
@@ -117,17 +124,17 @@ $(LEAVE:%=leave-%) : leave-% : all
 
 live-prompt : all
 	@mkdir -p build/live
-	@$(LIVE) -I tests/live < tests/live/prompt.in > build/live/prompt.out 2>&1; echo "exit $$?" >> build/live/prompt.out
+	@$(LIVE) -m 0 -I tests/live < tests/live/prompt.in > build/live/prompt.out 2>&1; echo "exit $$?" >> build/live/prompt.out
 	@diff tests/live/prompt.out build/live/prompt.out && echo "live: prompt"
 
 live-jolt-code : all
 	@mkdir -p build/live
-	@$(LIVE) tests/live/jolt-code.st > build/live/jolt-code.out 2>&1; echo "exit $$?" >> build/live/jolt-code.out
+	@$(LIVE) -m 0 tests/live/jolt-code.st > build/live/jolt-code.out 2>&1; echo "exit $$?" >> build/live/jolt-code.out
 	@diff tests/live/jolt-code.out build/live/jolt-code.out && echo "live: Jolt code in methods"
 
 live-free : all
 	@mkdir -p build/live
-	@$(LIVE) tests/live/free.st > build/live/free.out 2>&1; echo "exit $$?" >> build/live/free.out
+	@$(LIVE) -m 0 tests/live/free.st > build/live/free.out 2>&1; echo "exit $$?" >> build/live/free.out
 	@diff tests/live/free.out build/live/free.out && echo "live: machine code that nothing uses goes away"
 
 interpret-jolt-code : all
@@ -165,7 +172,7 @@ build/alien/library.so : tests/alien/library.c tests/alien/library.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -shared -fPIC $< -o $@
 
-test-clibrary live-clibrary interpret-clibrary image-clibrary alien-wrap : build/alien/library.so
+test-clibrary live-clibrary interpret-clibrary hot-clibrary image-clibrary alien-wrap : build/alien/library.so
 
 SEED	= 1
 
@@ -204,10 +211,11 @@ run : all
 	@$(CC) $(CFLAGS) $(SHARED) build/run/$(basename $(notdir $(FILE))).c -lm -o build/run/$(basename $(notdir $(FILE))).so
 	@BIRNAM_PATH=build/lib:build/run $(BIRNAM) $(basename $(notdir $(FILE)))
 
-# times of some small programs, in machine code and in the interpreter
+# times of some small programs
 
 bench : all
-	@echo "machine code";  $(LIVE) bench/bench.st
+	@echo "normal";  $(LIVE) bench/bench.st
+	@echo "machine code at once";  $(LIVE) -m 0 bench/bench.st
 	@echo "interpreter";  $(LIVE) -n bench/bench.st
 
 # the prompt

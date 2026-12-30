@@ -243,9 +243,48 @@ LiveGenerator can: old become: added from: base
     ^true
 ]
 
-"---- the compiler ----"
+"---- when a function gets machine code ----"
 
-LiveMachineCode := [ true ]
+LiveHeat := [ nil ]
+
+"The interpreter runs new functions.  After this number of calls and ends of loops, a function gets
+ machine code.  0: each function gets it at once.  nil: never."
+
+LiveSystem machineCodeAfter: anInteger
+[
+    LiveHeat := anInteger.
+    self heat: (anInteger ifNil: [0])
+]
+
+{
+  /* The compiler can have slow functions of its own, so it does not start a second time.  An error
+   * in it has no meaning for the program that runs: the interpreter continues. */
+
+  static bn_code hot(oop flat, size_t position)
+  {
+    static int isBusy= 0;
+    struct bn_context *context= bn_context();
+    struct bn_handler *handlers= context->handlers;
+    oop answer= 0;
+    if (isBusy) return 0;
+    isBusy= 1;
+    context->handlers= 0;
+    answer= bn.send1(bn_intern("_codeAt:"), ((struct bn_flat *)flat)->owner, bn_integer((int64_t)position));
+    context->handlers= handlers;
+    isBusy= 0;
+    return bn_isInteger(answer) ? (bn_code)(intptr_t)bn_integerValue(answer) : 0;
+  }
+}
+
+LiveSystem heat: anInteger
+{
+  bn.heat= (uint32_t)bn_integerValue(v_anInteger);
+  bn.hot= bn.heat ? hot : 0;
+}
+
+[ LiveSystem machineCodeAfter: 1000 ]
+
+"---- the compiler ----"
 
 LiveCompiler : Compiler (
     makesNames		"true if an assignment can make a global name"
@@ -260,7 +299,7 @@ LiveCompiler withSearchPaths: aCollection
     makesNames := false.
 ]
 
-LiveCompiler makesMachineCode		[ ^LiveMachineCode ]	"if not, the interpreter runs all functions"
+LiveCompiler makesMachineCode		[ ^LiveHeat = 0 ]	"at once"
 LiveCompiler makesNames			[ ^makesNames ]
 LiveCompiler makesNames: aBoolean	[  makesNames := aBoolean ]
 

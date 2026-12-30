@@ -102,6 +102,12 @@ static oop send(oop closure, oop selector, oop receiver, uint32_t count, const u
     }
 }
 
+static bn_code askForCode(struct bn_flat *flat, oop code, size_t position)
+{
+  flat->heat= 0;
+  return bn.hot(code, position);
+}
+
 oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_t position)
 {
   struct bn_flat *flat= asFlat(code);
@@ -151,7 +157,14 @@ oop bn_run(oop code, oop *l, struct bn_frame *frame, struct bn_home *home, size_
 	  }
 	case op_jump:		w= words + w[0] - 1;						break;
 	case op_skip:		w= bn_isError(l[w[0]]) ? w + 2 : words + w[1] - 1;		break;
-	case op_check:		bn_check();							break;
+	case op_check:
+	  bn_check();
+	  if (bn.hot && ++flat->heat >= bn.heat)
+	    {
+	      bn_code loop= askForCode(flat, code, (size_t)(w - words) + 1);
+	      if (loop) return ((oop (*)(oop *, struct bn_frame *, struct bn_home *))loop)(l, frame, home);
+	    }
+	  break;
 	case op_return:		return l[w[0]];
 	case op_returnHome:	return bn_return(asBlock(l[0])->home, asBlock(l[0])->serial, l[w[0]]);
 	case op_block:
@@ -209,12 +222,43 @@ static __attribute__((noinline)) oop runWithHome(oop code, oop *l, struct bn_fra
   return answer;
 }
 
+static const struct bn_function run[10];
+
+/* The closure, or an entry of the cache, does not know the new code yet. */
+
+static oop runNewCode(oop closure, oop self, int count, const oop *a)
+{
+  struct bn_flat *flat= asFlat(((struct bn_closure *)closure)->data);
+  bn_code code= flat->code;
+  if (((struct bn_closure *)closure)->method != code)
+    {
+      static oop blockVtable= 0;
+      if (!blockVtable) blockVtable= bn_vtable(bn_import("_block"));
+      ((struct bn_closure *)closure)->method= code;
+      if (!bn_isKindOf(closure, blockVtable)) bn_flush(bn_intern(flat->info.name));
+    }
+  switch (count)
+    {
+    case 0: return ((bn_method0)code)(closure, self);
+    case 1: return ((bn_method1)code)(closure, self, a[0]);
+    case 2: return ((bn_method2)code)(closure, self, a[0], a[1]);
+    case 3: return ((bn_method3)code)(closure, self, a[0], a[1], a[2]);
+    case 4: return ((bn_method4)code)(closure, self, a[0], a[1], a[2], a[3]);
+    case 5: return ((bn_method5)code)(closure, self, a[0], a[1], a[2], a[3], a[4]);
+    case 6: return ((bn_method6)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5]);
+    case 7: return ((bn_method7)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+    default: return ((bn_method8)code)(closure, self, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    }
+}
+
 static oop interpret(oop closure, oop self, int count, const oop *arguments)
 {
   oop code= ((struct bn_closure *)closure)->data, answer= 0;
   struct bn_flat *flat= asFlat(code);
   struct bn_frame frame;
   oop l[flat->locations];
+  if (flat->code == run[count].code && bn.hot && ++flat->heat >= bn.heat) askForCode(flat, code, 0);
+  if (flat->code != run[count].code) return runNewCode(closure, self, count, arguments);
   l[0]= closure;
   l[1]= self;
   for (int i= 0;  i < count;  ++i) l[i + 2]= arguments[i];
@@ -252,7 +296,7 @@ static oop run8(oop closure, oop self, oop a, oop b, oop c, oop d, oop e, oop f,
 
 /* ---- making flat code ---- */
 
-static const struct bn_function run[]=
+static const struct bn_function run[10]=
 {
 #define NAME(FUNCTION)	{ #FUNCTION, (bn_code)FUNCTION }
   NAME(run0), NAME(run1), NAME(run2), NAME(run3), NAME(run4), NAME(run5), NAME(run6), NAME(run7), NAME(run8), { 0, 0 }

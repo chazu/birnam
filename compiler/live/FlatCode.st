@@ -62,6 +62,7 @@ FlatCode : Object (
     nextLocation	"the index of the next argument, in a function with ...  It starts with the value arity"
     hasHome
     machineCode		"a JoltCode, or nil"
+    loops		"Dictionary from positions to the JoltCode that continues there, or nil"
     flat		"a _flat, which is the same function for the kernel"
 )
 

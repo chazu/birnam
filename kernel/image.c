@@ -79,8 +79,11 @@ static oop writeCode(oop self, oop image)
 {
   struct bn_closure *closure= (struct bn_closure *)self;
   const char *module= 0, *name= 0;
-  if (bn_isKindOf(closure->data, bn_vtable(bn_import("_flat"))) && ((struct bn_flat *)closure->data)->code == closure->method)
-    return bn.send1(s_codeOf_, image, closure->data);
+  if (bn_isKindOf(closure->data, bn_vtable(bn_import("_flat"))))
+    {
+      struct bn_flat *flat= (struct bn_flat *)closure->data;
+      if (flat->code == closure->method || bn_interpreter(flat->arity) == closure->method) return bn.send1(s_codeOf_, image, closure->data);
+    }
   name= bn_functionName(closure->method, &module);
   if (name) return bn.send2(s_function_module_, image, bn_text(name, strlen(name)), bn_text(module, strlen(module)));
   return bn.send2(s_writeCodeOf_on_, closure->data, self, image);
@@ -185,6 +188,7 @@ static oop flat__writeOn_(oop closure, oop self, oop image)
   PAIR(&flat->arity);			/* and parameters */
   PAIR(&flat->locations);		/* and state */
   PAIR(&flat->next);			/* and home */
+  INTEGER(0);				/* heat */
   TRY(writeText(image, flat->info.name));
   TRY(writeText(image, flat->info.type));
   TRY(writeText(image, flat->info.file));

@@ -42,7 +42,7 @@ Image : Object (
 
 "These names belong to one process.  An image never has their values."
 
-ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveMachineCode'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; yourself ]
+ImageSkips := [ (Set new) add: '_arguments'; add: 'LiveHeat'; add: 'FlatLeave'; add: 'LiveTrace'; add: 'CCallbacks'; yourself ]
 
 Image initialize
 [
@@ -403,13 +403,13 @@ Image writeData
 Image writeBytes: aByteArray		"as words"
 [
     { struct bn_selector *bytes= (struct bn_selector *)v_aByteArray;
-      char *text= malloc(bytes->size * 4 + 64), *end= text;
+      char *text= malloc(bytes->size * 4 + 96), *end= text;
       oop answer= 0;
       for (size_t i= 0;  i < bytes->size;  i += 8)
 	{
 	  uint64_t word= 0;
 	  memcpy(&word, bytes->elements + i, bytes->size - i < 8 ? bytes->size - i : 8);
-	  end += sprintf(end, "{%#llx},", (unsigned long long)word);
+	  end += snprintf(end, 32, "{%#llx},", (unsigned long long)word);
 	}
       *end++= '\n';
       answer= bn_text(text, (size_t)(end - text));

@@ -935,11 +935,11 @@ static const struct bn_function names[]=
 
 #define SENDS	bind, bindIn, send0, send1, send2, send3, send4, send5, send6, send7, send8
 
-struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0 };
+struct bn_kernel bn= { SENDS, callocate, callocate, 0, 0, 0, 0, 0, 0 };
 
 static int isStandard(void)		/* if not, compiled code must remember nothing */
 {
-  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0 };
+  static const struct bn_kernel standard= { SENDS, 0, 0, 0, 0, 0, 0, 0, 0 };
   return !memcmp(&bn, &standard, offsetof(struct bn_kernel, pointers));
 }
 

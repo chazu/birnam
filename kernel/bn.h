@@ -87,6 +87,8 @@ struct bn_kernel
   struct bn_place *(*place)(oop object, oop name);	/* the fixed place of a slot, or &bn_noPlace.  0: there are none */
   void (*flushed)(oop selector);		/* runs after bn_flush(), or 0 */
   void (*whenFree)(void *memory, void (*action)(void *data), void *data);	/* runs action when nothing refers to memory.  0: never */
+  bn_code (*hot)(oop flat, size_t position);	/* the interpreter asks for machine code, or 0; see struct bn_flat */
+  uint32_t heat;				/* ... after so many calls and ends of loops */
 };
 
 extern struct bn_kernel bn;	/* after a change of bind or a send, call bn_flush(0): compiled code remembers answers */
@@ -387,7 +389,14 @@ oop bn_layout(oop object);			/* the object with the places of its slots, or 0 */
 
 /* ---- the flat form of functions (flat.c) ---- */
 
-/* The payload of a _flat.  It is the data of the closure that runs it. */
+/* The payload of a _flat.  It is the data of the closure that runs it.
+ *
+ * The interpreter counts the calls and the ends of loops.  At the limit it
+ * calls bn.hot() with the position 0 at the start of a call, and then uses the
+ * code that bn.hot() has put into the _flat, if there is any.  At the end of a
+ * loop the position is that of the next operation.  The answer is a function
+ * that continues there, like bn_run(), or 0:
+ *   oop loop(oop *locations, struct bn_frame *frame, struct bn_home *home) */
 
 struct bn_flat
 {
@@ -402,6 +411,7 @@ struct bn_flat
   int state;					/* the location of the state vector, or 0 */
   int next;					/* the location of the index of the next argument, or 0 */
   int home;					/* true if a block returns to this function */
+  uint32_t heat;				/* the count */
   struct bn_methodinfo info;
 };
 
@@ -467,7 +477,7 @@ union bn_word { uint64_t n;  void *p;  bn_code code; };
 struct bn_target { const char *paths;  uint32_t copy; };	/* copy: the number of the object, or 0 */
 struct bn_fixup	 { uint32_t word, target; };			/* this word refers to this target */
 
-enum { bn_imageVersion= 1 };			/* changes with the payloads of the kernel's families */
+enum { bn_imageVersion= 2 };			/* changes with the payloads of the kernel's families */
 
 struct bn_image
 {

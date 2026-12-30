@@ -88,6 +88,8 @@ FlatTranslator blockSerialOffset { OFFSET(struct bn_block, serial); }
 
 FlatTranslator setjmpAddress	{ return bn_integer((int64_t)(intptr_t)_setjmp); }
 
+FlatTranslator activeAddress		[ ^active address ]		"of the struct bn_frame"
+FlatTranslator homeAddress		[ ^home address ]		"of the struct bn_home"
 FlatTranslator integer: n		[ ^function integer: n ]
 FlatTranslator object: o		[ ^function object: o ]
 FlatTranslator add: insn		[ ^function add: insn ]
@@ -127,7 +129,7 @@ FlatTranslator prologue
     info := self infoName: code name type: code typeName file: code file line: code line.
     function keep: code name; keep: code typeName; keep: code file.
     start := JoltLabel new.
-    self add: (BRNZ if: (self truth: (self call: 'bn_begin' with: (Array with: active address with: (self object: info)))) to: start);
+    self add: (BRNZ if: (self truth: (self call: 'bn_begin' with: (Array with: self activeAddress with: (self object: info)))) to: start);
 	 returnValue: (self call: 'bn_fullStack' with: #());
 	 add: start.
     code hasHome ifTrue: [home := function localWords: self homeWords]
@@ -154,11 +156,11 @@ FlatTranslator returnSequence: insn	"insn runs before the frame becomes inactive
     | block |
     block := JoltBlock new.
     block add: (scratch set: insn) dropped.
-    home notNil ifTrue: [block add: (self call: 'bn_closeHome' with: (Array with: home address)) dropped].
+    home notNil ifTrue: [block add: (self call: 'bn_closeHome' with: (Array with: self homeAddress)) dropped].
     ^block
 	add: (ASGNI8			"bn_leave()"
-		lhs: (function load: active address offset: self callerOffset)
-		rhs: (ADDI4 lhs: (function load: active address offset: self contextOffset) rhs: (self integer: self activeOffset))) dropped;
+		lhs: (function load: self activeAddress offset: self callerOffset)
+		rhs: (ADDI4 lhs: (function load: self activeAddress offset: self contextOffset) rhs: (self integer: self activeOffset))) dropped;
 	add: (RETI4 lhs: scratch value);
 	yourself
 ]
@@ -173,8 +175,8 @@ FlatTranslator continueInInterpreter
 	(OrderedCollection new
 	    add: (function load: (self at: 0) offset: self dataOffset);
 	    add: (self addressAt: 0);
-	    add: active address;
-	    add: (home isNil ifTrue: [self integer: 0] ifFalse: [home address]);
+	    add: self activeAddress;
+	    add: (home isNil ifTrue: [self integer: 0] ifFalse: [self homeAddress]);
 	    add: (self integer: position);
 	    yourself))
 ]
@@ -484,8 +486,8 @@ FlatTranslator x_check
 [
     | limit fast |
     fast := JoltLabel new.
-    limit := function load: (function load: active address offset: self contextOffset) offset: self limitOffset.
-    self add: (BRNZ if: (GEI4 lhs: active address rhs: (SHRU4 lhs: limit rhs: (self integer: 1))) to: fast);
+    limit := function load: (function load: self activeAddress offset: self contextOffset) offset: self limitOffset.
+    self add: (BRNZ if: (GEI4 lhs: self activeAddress rhs: (SHRU4 lhs: limit rhs: (self integer: 1))) to: fast);
 	 add: (self call: 'bn_check' with: #()) dropped;
 	 add: fast
 ]
@@ -509,7 +511,7 @@ FlatTranslator x_block
     flags := self next.
     place := self integer: 0.
     serial := self integer: 0.
-    (flags bitAnd: BlockHome) = 0 ifFalse: [place := home address.  serial := function load: home address offset: self serialOffset].
+    (flags bitAnd: BlockHome) = 0 ifFalse: [place := self homeAddress.  serial := function load: self homeAddress offset: self serialOffset].
     (flags bitAnd: BlockHomes) = 0
 	ifFalse:
 	   [place := function load: (self at: 0) offset: self homeOffset.
@@ -530,19 +532,19 @@ FlatTranslator arityOf: aFlat	{ return bn_integer(((struct bn_flat *)v_aFlat)->a
 
 FlatTranslator x_line
 [
-    self add: (ASGNI4 lhs: (self integer: self next) rhs: (ADDI4 lhs: active address rhs: (self integer: self lineOffset))) dropped
+    self add: (ASGNI4 lhs: (self integer: self next) rhs: (ADDI4 lhs: self activeAddress rhs: (self integer: self lineOffset))) dropped
 ]
 
 FlatTranslator x_openHome
 [
     | first |
     first := JoltLabel new.
-    self run: 'bn_openHome' with: home address;
+    self run: 'bn_openHome' with: self homeAddress;
 	 add: (BRZ if: (self truth: (function
 			    call: (self integer: self setjmpAddress)
-			    with: (Array with: (ADDI4 lhs: home address rhs: (self integer: self jumpOffset)))))
+			    with: (Array with: (ADDI4 lhs: self homeAddress rhs: (self integer: self jumpOffset)))))
 		    to: first);
-	 returnValue: (function load: home address offset: self resultOffset);
+	 returnValue: (function load: self homeAddress offset: self resultOffset);
 	 add: first
 ]
 
@@ -728,3 +730,63 @@ LiveJoltCompiler return: form
     self check: form size: 0 to: 1.
     ^translator returnSequence: (form size = 1 ifTrue: [function object: nil] ifFalse: [self value: form second])
 ]
+
+
+"---- machine code for functions that run often ----"
+
+"The kernel's interpreter asks for it.  Position 0 is the start of the function.  Another position is in
+ a loop."
+
+FlatCode _codeAt: position
+[
+    | code |
+    position = 0
+	ifTrue:
+	   [code := (FlatTranslator translate: self for: nil) install.
+	    code == nil ifTrue: [^nil].
+	    machineCode := code.
+	    ^self setCode: code address in: flat].
+    loops == nil ifTrue: [loops := Dictionary new].
+    code := loops at: position ifAbsent: [nil].
+    code == nil ifTrue: [loops at: position put: (code := (LoopTranslator translate: self from: position) install)].
+    ^code address
+]
+
+FlatCode setCode: address in: aFlat
+{
+  ((struct bn_flat *)v_aFlat)->code= (bn_code)(intptr_t)bn_integerValue(v_address);
+  return v_address;
+}
+
+
+"I make a function that continues a call that began in the interpreter.  The locations, the frame and the
+ home are those of the interpreter, and it also ends the call."
+
+LoopTranslator : FlatTranslator ( locations activeParameter homeParameter )
+
+LoopTranslator translate: aFlatCode from: aPosition
+[
+    self := self new.
+    code := aFlatCode.
+    function := JoltFunction new.
+    labels := Dictionary new.
+    labels at: aPosition put: JoltLabel new.
+    self findLabels; prologue; add: (BRA to: (labels at: aPosition)); body.
+    ^function
+]
+
+LoopTranslator prologue
+[
+    locations := function parameter.
+    activeParameter := function parameter.
+    homeParameter := function parameter.
+    scratch := function local.
+    entry := function local.
+    code hasHome ifTrue: [home := homeParameter]
+]
+
+LoopTranslator addressAt: location	[ ^ADDI4 lhs: locations value rhs: (self integer: location * 8) ]
+LoopTranslator activeAddress		[ ^activeParameter value ]
+LoopTranslator homeAddress		[ ^homeParameter value ]
+LoopTranslator returnSequence: insn	[ ^RETI4 lhs: insn ]
+LoopTranslator leavePosition		[ ^0 ]
