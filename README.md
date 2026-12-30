@@ -23,9 +23,9 @@ You need a C compiler, GNU make and Python 3 (tested with 3.14).
 - `tests/`: programs with their expected output.
 - `docs/decisions.md` and `docs/plan.md`: the design and the next steps.
 
-`build/kernel/birnam MODULE ARGUMENTS...` runs a module. `BIRNAM_PATH` lists the directories that hold the modules. For example, this compiles a program with `idc`:
+`build/kernel/birnam MODULE ARGUMENTS...` runs a module. `BIRNAM_PATH` lists the directories that hold the modules. For example, this compiles a program to C with the compiler in `compiler/idc`:
 
-    BIRNAM_PATH=build/lib build/kernel/birnam idc -I lib/st80 -o program.c program.st
+    BIRNAM_PATH=build/lib build/kernel/birnam compile -I lib/st80 -o program.c program.st
 
 At the prompt, a declaration changes the running system, and other text is evaluated:
 

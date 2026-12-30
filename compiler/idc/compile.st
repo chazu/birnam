@@ -1,4 +1,4 @@
-" idc.st -- the command
+" compile.st -- the command
 
   Copyright (c) 2005, 2006 Ian Piumarta
   All rights reserved.
@@ -21,7 +21,7 @@
 { import: st80 }
 { import: Compiler }
 
-"birnam idc [-I DIRECTORY]... [-o FILE] FILE.st: compile Pepsi source to C."
+"birnam compile [-I DIRECTORY]... [-o FILE] FILE.st: compile Pepsi source to C."
 
 { include <stdio.h> }
 
@@ -46,7 +46,7 @@ CommandLine run: arguments
 
 CommandLine usage
 [
-    'usage: birnam idc [-I DIRECTORY]... [-o FILE] FILE.st' putError.
+    'usage: birnam compile [-I DIRECTORY]... [-o FILE] FILE.st' putError.
     Smalltalk quit: 2
 ]
 

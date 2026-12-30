@@ -8,7 +8,7 @@ PYTHON	= python3
 PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live -I compiler/alien -I compiler/image -I kernel/live
 BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc $(PATHS)
 BIRNAM	= build/kernel/birnam
-IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc $(PATHS)
+IDC	= BIRNAM_PATH=build/lib $(BIRNAM) compile $(PATHS)
 SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st compiler/alien/*.st compiler/image/*.st)
 LIBS	= $(patsubst %.st,build/lib/%.so,$(notdir $(SOURCES)))
 TESTS	= $(patsubst tests/%.st,%,$(wildcard tests/*.st))
