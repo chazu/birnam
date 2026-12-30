@@ -41,6 +41,24 @@ ArrayedCollection with: anObject with: anotherObject
 	yourself
 ]
 
+ArrayedCollection with: a with: b with: c
+[
+    self := self new: 3.
+    self at: 1 put: a; at: 2 put: b; at: 3 put: c.
+]
+
+ArrayedCollection with: a with: b with: c with: d
+[
+    self := self new: 4.
+    self at: 1 put: a; at: 2 put: b; at: 3 put: c; at: 4 put: d.
+]
+
+ArrayedCollection with: a with: b with: c with: d with: e
+[
+    self := self new: 5.
+    self at: 1 put: a; at: 2 put: b; at: 3 put: c; at: 4 put: d; at: 5 put: e.
+]
+
 ArrayedCollection withAll: aCollection
 [
     | answer |

@@ -46,20 +46,20 @@ Variable makeFree
 
 Variable value: gen level: level
 [
-    "Answer the C expression for the variable.  It can be assigned."
+    "Answer what the generator knows as the place of the variable.  In C it is an expression."
     ^self isFree
 	ifTrue:  [gen state: scope distance: level - scope level offset: offset]
-	ifFalse: ['v_', name]
+	ifFalse: [gen local: name]
 ]
 
 Variable load: gen level: level location: location
 [
-    gen line: '  _', location asString, '= ', (self value: gen level: level), ';'
+    gen load: (self value: gen level: level) location: location
 ]
 
 Variable store: gen level: level location: location
 [
-    gen line: '  ', (self value: gen level: level), '= _', location asString, ';'
+    gen store: (self value: gen level: level) location: location
 ]
 
 
@@ -73,8 +73,8 @@ GlobalVariable isConstant	[ ^#('nil' 'true' 'false') includes: name ]
 GlobalVariable value: gen level: level
 [
     ^self isConstant
-	ifTrue:  ['bn_', name]
-	ifFalse: ['((struct bn_assoc *)g_', name mangled, ')->value']
+	ifTrue:  [gen constant: name]
+	ifFalse: [gen global: name]
 ]
 
 
@@ -101,12 +101,10 @@ SlotVariable makeFree	[ ^receiver makeFree ]
 
 SlotVariable load: gen level: level location: location
 [
-    gen line: '  _', location asString, '= ', (gen send: '_slotAt:' to: (receiver value: gen level: level) with: (Array with: (gen selector: name))), ';'
+    gen loadSlot: name of: (receiver value: gen level: level) location: location
 ]
 
 SlotVariable store: gen level: level location: location
 [
-    | value |
-    value := '_', location asString.
-    gen line: '  ', value, '= ', (gen send: '_slotAt:put:' to: (receiver value: gen level: level) with: (Array with: (gen selector: name) with: value)), ';'
+    gen storeSlot: name of: (receiver value: gen level: level) location: location
 ]

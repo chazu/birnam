@@ -19,7 +19,7 @@ These are the agreed design decisions for the new birnam. If an older document i
 - A global name is read each time, so code sees a later change of the name.
 - `super` starts the lookup above the vtable that holds the method. If the delegation changes, `super` follows it.
 - `clone` copies the slots. A clone shares the behavior of the original.
-- `{ ... }` will hold Jolt expressions. C blocks stay during the bootstrap.
+- In code that the running system compiles, `{ ... }` holds Jolt expressions. In a file that `bnc` or `idc` compiles to C, it holds C.
 
 ## Slots
 
@@ -66,6 +66,24 @@ These are the agreed design decisions for the new birnam. If an older document i
 - `compiler/idc` is the compiler from idst, changed for this kernel. It is a birnam program. `make test` checks that both compilers write the same C for all source files, also for `compiler/idc`. So `compiler/idc` can compile itself. A change of the generated C must go into both.
 - Both write control structures with literal blocks (`ifTrue:`, `whileTrue:`, `and:`) and `==` as C, not as sends. A later compiler must record an assumption for each of these. All other messages, also `+`, are sends.
 - A method has at most 8 parameters, or `...` for any number. An integer literal must fit in 64 bits.
+
+## Live compiler
+
+- `birnam live` uses the parser and the nodes of `idc`. Another generator (`FlatGenerator`) gets the same messages as the C generator, and writes the flat form of each function: a list of integers.
+- `FlatTranslator` makes Jolt instruction trees from the flat form, and Jolt makes machine code for arm64 or x86_64. The processor is chosen when the program runs.
+- Each function keeps all its values in one block of its stack frame. So the state is complete between two operations, and an interpreter can continue there.
+- The data of each closure is its `FlatCode`, which keeps the machine code and the literals in memory.
+- An `{ import: X }` in live source loads `X.so`. If there is no library with this name, it compiles `X.st`.
+- A new definition of a prototype changes the existing one if the base is the same and no slot is missing. Then all clones get the new slots. Otherwise there is a new prototype, and the compiler writes a message.
+- At the prompt, an assignment to an unknown name makes a global name. In a file, it is an error.
+- At the prompt, `Name := [ ... ]` runs the statements, as in a file. To give a name to a block, write `name := ([ ... ])`.
+
+## Jolt
+
+- A value in Jolt is a machine word. Jolt does not check types, so an error in Jolt code can stop the program.
+- In a method, the names of its variables and the global names are Jolt variables that hold objects. A slot is available only through messages.
+- The value of a `{ ... }` statement is ignored, also if it is an `_error`. `(return x)` leaves the method.
+- The assemblers are birnam code (`JoltARM64`, `JoltX86_64`). Only the memory for the code is in the kernel (`kernel/code.c`).
 
 ## Optimization
 

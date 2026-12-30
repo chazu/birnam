@@ -46,7 +46,7 @@ LiteralNode encode: encoder
 
 LiteralNode generate: gen		[ gen loadLiteral: tag location: location ]
 LiteralNode genDeclaration: gen		[ gen declareLiteral: tag ]
-LiteralNode genInitialisation: gen	[ gen initialiseLiteral: tag with: (self construct: gen) ]
+LiteralNode genInitialisation: gen	[ gen initialiseLiteral: self ]
 
 
 IntegerNode : LiteralNode ()

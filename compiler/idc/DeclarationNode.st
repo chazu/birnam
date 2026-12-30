@@ -31,7 +31,7 @@ ExternNode withCode: aString position: aPosition
 ]
 
 ExternNode addTo: aCompiler	[ aCompiler addNode: self ]
-ExternNode genDeclaration: gen	[ gen line: code ]
+ExternNode genDeclaration: gen	[ gen extern: code position: position ]
 
 
 IncludeNode : ParseNode ( name )
@@ -43,7 +43,7 @@ IncludeNode withName: aString position: aPosition
 ]
 
 IncludeNode addTo: aCompiler	[ aCompiler addNode: self ]
-IncludeNode genDeclaration: gen	[ gen line: '#include ', name ]
+IncludeNode genDeclaration: gen	[ gen include: name ]
 
 
 ImportNode : ParseNode (

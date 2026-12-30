@@ -9,10 +9,12 @@ The source of the reused code is the `learning-dec-26` branch of `idst-with-hist
    - [x] Move `st80`, and change it for `nil`, `false`, integers and slots
    - [x] Move `idc`, until it compiles itself and gives the same output
 3. Live prompt
-   - [ ] Move Jolt and its machine code generators
-   - [ ] Compile Pepsi methods to Jolt in memory
+   - [x] Move Jolt and its machine code generators
+   - [x] Compile Pepsi methods to Jolt in memory
 4. Speed
-   - [ ] Flat form of a method, and an interpreter that can start at any position
+   - [x] Flat form of a method
+   - [ ] An interpreter for the flat form that can start at any position
+   - [ ] Free the machine code of methods that nothing uses
    - [ ] Record of assumptions, direct slot access and inline caches
 5. C libraries
    - [ ] Typed calls in Jolt: floating point, structures, `...`

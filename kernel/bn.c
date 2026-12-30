@@ -377,9 +377,11 @@ oop bn_global(const char *name)
   return assoc ? *assoc : bn_fail("undefinedName", "no value has this name", key, bn_nil);
 }
 
+int bn_isDefined(const char *name)	{ return findKey(globalTable, bn_intern(name)) != 0; }
+
 oop bn_declare(const char *name)
 {
-  if (!findKey(globalTable, bn_intern(name))) bn_export(name, bn_nil);
+  if (!bn_isDefined(name)) bn_export(name, bn_nil);
   return bn_global(name);
 }
 
@@ -631,11 +633,9 @@ oop bn_load(const char *fileName)
   return module();
 }
 
-oop bn_require(const char *name)
+const char *bn_findModule(const char *name)
 {
   const char *path= getenv("BIRNAM_PATH");
-  oop key= bn_intern(name), *assoc= findKey(moduleTable, key), answer= 0;
-  if (assoc) return bn_true;
   if (!path || !*path) path= ".";
   while (*path)
     {
@@ -643,22 +643,37 @@ oop bn_require(const char *name)
       size_t size= (size_t)length + strlen(name) + sizeof("/.so");
       char *fileName= bn_bytes(size);
       snprintf(fileName, size, "%.*s/%s.so", length, path, name);
-      if (!access(fileName, R_OK))
-	{
-	  /* the entry is there before the module runs, because imports can be circular */
-	  insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(key, bn_true));
-	  answer= bn_load(fileName);
-	  if (bn_isError(answer))
-	    {
-	      assoc= findKey(moduleTable, key);
-	      removeAt(moduleTable, assoc);
-	    }
-	  return answer;
-	}
+      if (!access(fileName, R_OK)) return fileName;
       path += length;
       if (*path) ++path;
     }
-  return bn_fail("cannotLoad", "no module in BIRNAM_PATH has this name", key, bn_nil);
+  return 0;
+}
+
+int bn_isProvided(const char *name)	{ return findKey(moduleTable, bn_intern(name)) != 0; }
+
+void bn_provide(const char *name)
+{
+  if (!bn_isProvided(name)) insert(moduleTable, asVtable(moduleTable)->tally, newAssoc(bn_intern(name), bn_true));
+}
+
+void bn_withdraw(const char *name)
+{
+  oop *assoc= findKey(moduleTable, bn_intern(name));
+  if (assoc) removeAt(moduleTable, assoc);
+}
+
+oop bn_require(const char *name)
+{
+  const char *fileName= 0;
+  oop answer= 0;
+  if (bn_isProvided(name)) return bn_true;
+  fileName= bn_findModule(name);
+  if (!fileName) return bn_fail("cannotLoad", "no module in BIRNAM_PATH has this name", bn_intern(name), bn_nil);
+  bn_provide(name);			/* before the module runs, because imports can be circular */
+  answer= bn_load(fileName);
+  if (bn_isError(answer)) bn_withdraw(name);
+  return answer;
 }
 
 /* ---- the kernel's methods ---- */

@@ -158,6 +158,11 @@ Encoder find: name at: aPosition
     ^variable
 ]
 
+"These have other definitions in a compiler for a running system."
+
+Encoder findTarget: name at: aPosition	[ ^self find: name at: aPosition ]	"the variable of an assignment"
+Encoder variablesIn: code at: aPosition	[ ^nil ]				"the C compiler finds the variables"
+
 Encoder declaration: name at: aPosition
 [
     ^compiler typeAt: name ifAbsent: [self error: name printString, ' is undefined' at: aPosition]

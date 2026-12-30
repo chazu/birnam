@@ -145,18 +145,41 @@ CCodeGenerator state: scope distance: distance offset: offset
     ^'((struct bn_vector *)', vector, ')->elements[', offset asString, ']'
 ]
 
+CCodeGenerator local: name		[ ^'v_', name ]
+CCodeGenerator constant: name		[ ^'bn_', name ]
+CCodeGenerator global: name		[ ^'((struct bn_assoc *)g_', name mangled, ')->value' ]
+
+CCodeGenerator load: value location: location	[ self line: '  ', (self place: location), '= ', value, ';' ]
+CCodeGenerator store: value location: location	[ self line: '  ', value, '= ', (self place: location), ';' ]
+
+CCodeGenerator loadSlot: name of: receiver location: location
+[
+    self load: (self send: '_slotAt:' to: receiver with: (Array with: (self selector: name))) location: location
+]
+
+CCodeGenerator storeSlot: name of: receiver location: location
+[
+    self load: (self send: '_slotAt:put:' to: receiver with: (Array with: (self selector: name) with: (self place: location))) location: location
+]
+
 "---- literals ----"
 
 CCodeGenerator loadNil: location			[ self line: '  ', (self place: location), '= bn_nil;' ]
 CCodeGenerator loadLiteral: tag location: location	[ self line: '  ', (self place: location), '= l_', tag asString, ';' ]
 CCodeGenerator declareLiteral: tag			[ self line: 'static oop l_', tag asString, ';' ]
 CCodeGenerator initialiseLiteral: tag with: code	[ self line: '  l_', tag asString, '= ', code, ';' ]
+CCodeGenerator initialiseLiteral: aLiteralNode		[ self initialiseLiteral: aLiteralNode tag with: (aLiteralNode construct: self) ]
 
 "---- blocks ----"
 
 CCodeGenerator block: aBlockNode outer: outer state: state home: home
 [
     ^'bn_block((bn_code)b_', aBlockNode tag asString, ', ', aBlockNode arguments size asString, ', ', outer, ', ', state, ', ', home, ')'
+]
+
+CCodeGenerator initialiseBlock: aBlockNode
+[
+    self initialiseLiteral: aBlockNode tag with: (self block: aBlockNode outer: 'bn_nil' state: 'bn_nil' home: '0, 0')
 ]
 
 CCodeGenerator makeBlock: aBlockNode
@@ -270,6 +293,11 @@ CCodeGenerator install: aMethodNode
 	ifFalse: ['bn_closure', aMethodNode parameters size asString].
     self line: '  bn_method(', vtable, ', ', (self cString: aMethodNode selector), ', ', closure, '(', (self function: aMethodNode), ', bn_nil));'
 ]
+
+"C code and headers at the top level"
+
+CCodeGenerator extern: code position: aPosition	[ self line: code ]
+CCodeGenerator include: name			[ self line: '#include ', name ]
 
 "---- functions ----"
 
@@ -387,7 +415,7 @@ CCodeGenerator openHome
 ]
 
 CCodeGenerator debugLine: aPosition	[ self line: '  _frame.line= ', aPosition line asString, ';' ]
-CCodeGenerator primitive: code		[ self line: '  {'; line: code; line: '  }' ]
+CCodeGenerator primitive: aNode		[ self line: '  {'; line: aNode code; line: '  }' ]
 
 "---- control flow ----"
 

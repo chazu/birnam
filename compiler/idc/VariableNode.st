@@ -41,10 +41,12 @@ VariableNode encode: encoder	[ ^self encodeLvalue: encoder location: encoder pus
 
 VariableNode encodeLvalue: encoder location: aLocation
 [
-    variable := encoder find: name at: position.
+    variable isNil ifTrue: [variable := encoder find: name at: position].
     level := encoder level.
     location := aLocation.
 ]
+
+VariableNode encodeTarget: encoder	[ variable := encoder findTarget: name at: position ]
 
 VariableNode generate: gen		[ variable load:  gen level: level location: location ]
 VariableNode generateStore: gen		[ variable store: gen level: level location: location ]
@@ -73,7 +75,7 @@ AssignmentNode encode: encoder
 [
     value encode: encoder.
     location := value location.
-    variable encodeLvalue: encoder location: location.
+    variable encodeTarget: encoder; encodeLvalue: encoder location: location.
     (variable variable isGlobal and: [variable variable isConstant])
 	ifTrue: [^encoder error: 'cannot assign to ', variable name printString at: position].
 ]

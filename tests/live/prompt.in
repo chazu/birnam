@@ -1,0 +1,52 @@
+"a comment"
+3 +
+3 + ]
+$[ value
+'it''s
+two lines' size
+Point : Object ( x y )
+Point x: ax y: ay [ self := self new.  x := ax.  y := ay ]
+Point printOn: s [ s print: x; nextPut: $@; print: y ]
+p := Point x: 3 y: 4
+Point : Object ( x y z )
+Point z [ ^z ]
+Point z: az [ z := az ]
+p z
+p z: 9; z
+p
+Point : Object ( x )
+p
+Point fast: a { (return ((extern bn_integer) (* 2 ((extern bn_integerValue) a)))) }
+(Point fast: 21)
+Point bad { (foo) }
+Point rec: n [ n = 0 ifTrue: [^nil foo]. ^self rec: n - 1 ]
+Point rec: 3
+undefinedThing
+y := undefinedThing
+[ :a | a + 1 ] value: 3
+q := ([ :a | a + 1 ])
+q value: 4
+_integer _vtable
+#(1 $a 'abc' #foo #(2 3) 4.5)
+Point bar: a : b [ ^a + b ]
+Point bar: 3 : 4
+Foo := [ 3 + 4 ]
+Foo
+{ import: nosuch }
+{ int x; }
+1 / 0
+Integer triple
+Integer triple [
+    "a } in a comment, and a ' too"
+    ^self * 3
+]
+14 triple
+$' printString
+x := 1. y := 2. x + y
+x
+nil
+#[1 2 3]
+'}' size
+{ import: imported }
+{ import: imported }
+Imported new second

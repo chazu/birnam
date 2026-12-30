@@ -1,18 +1,27 @@
 # make		the kernel, the library and the birnam command, in build/
 # make test	all tests
 # make run FILE=x.st
+# make live	the prompt
 
 OS	= $(shell uname -s)
 CFLAGS	= -std=gnu11 -O1 -g -Wall -Ikernel
 SHARED	= $(if $(filter Darwin,$(OS)),-bundle -undefined dynamic_lookup,-shared -fPIC)
 PYTHON	= python3
-BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc -Ilib/st80 -Icompiler/idc
+PATHS	= -I lib/st80 -I compiler/idc -I compiler/jolt -I compiler/live
+BNC	= PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=compiler $(PYTHON) -m bnc $(PATHS)
 BIRNAM	= build/kernel/birnam
-IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc -I lib/st80 -I compiler/idc
-SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st)
+IDC	= BIRNAM_PATH=build/lib $(BIRNAM) idc $(PATHS)
+SOURCES	= $(wildcard lib/st80/*.st compiler/idc/*.st compiler/jolt/*.st compiler/live/*.st)
 LIBS	= $(patsubst %.st,build/lib/%.so,$(notdir $(SOURCES)))
 TESTS	= $(patsubst tests/%.st,%,$(wildcard tests/*.st))
 COMPARE	= $(SOURCES) $(wildcard tests/*.st tests/compare/*.st)
+LIVE	= BIRNAM_PATH=build/lib $(BIRNAM) live $(PATHS)
+# the parts of the compiler without C code
+PURE	= $(patsubst %,compiler/idc/%.st,ParseNode Variable Scope Encoder VariableNode LiteralNode BlockNode SendNode \
+		DeclarationNode CCodeGenerator ScannerPosition ScannerContext Scanner Parser) \
+	  $(patsubst %,compiler/jolt/%.st,JoltResource JoltInstruction JoltGrammar JoltCodeGenerator JoltARM64 JoltX86_64 \
+		JoltReader JoltCompiler)
+SELF	= Object OrderedCollection Parser SendNode CCodeGenerator JoltInstruction FlatTranslator
 REJECT	= $(patsubst tests/reject/%.st,%,$(wildcard tests/reject/*.st))
 
 all : $(LIBS) kernel
@@ -20,7 +29,7 @@ all : $(LIBS) kernel
 kernel :
 	$(MAKE) -C kernel all
 
-test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%)
+test : test-kernel $(TESTS:%=test-%) $(REJECT:%=reject-%) $(COMPARE:%=compare-%) $(TESTS:%=live-%) live-prompt live-jolt-code live-self
 
 test-kernel : kernel
 	$(MAKE) -C kernel test
@@ -32,6 +41,14 @@ build/lib/%.c : lib/st80/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	$(BNC) $< -o $@
 
 build/lib/%.c : compiler/idc/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
+	@mkdir -p $(@D)
+	$(BNC) $< -o $@
+
+build/lib/%.c : compiler/jolt/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
+	@mkdir -p $(@D)
+	$(BNC) $< -o $@
+
+build/lib/%.c : compiler/live/%.st $(wildcard compiler/bnc/*.py) $(SOURCES)
 	@mkdir -p $(@D)
 	$(BNC) $< -o $@
 
@@ -64,13 +81,43 @@ $(COMPARE:%=compare-%) : compare-% : all
 	@$(IDC) -o build/compare/$*.idc.c $* 2> build/compare/$*.err
 	@cmp build/compare/$*.bnc.c build/compare/$*.idc.c && echo "same: $*"
 
+# The live compiler must give the same results as the C compiler.  The output is in tests/live if
+# the text of an error at the end is different.
+
+$(TESTS:%=live-%) : live-% : all
+	@mkdir -p build/live
+	@$(LIVE) tests/$*.st > build/live/$*.out 2>&1; echo "exit $$?" >> build/live/$*.out
+	@diff $(or $(wildcard tests/live/$*.out),tests/$*.out) build/live/$*.out && echo "live: $*"
+
+live-prompt : all
+	@mkdir -p build/live
+	@$(LIVE) -I tests/live < tests/live/prompt.in > build/live/prompt.out 2>&1; echo "exit $$?" >> build/live/prompt.out
+	@diff tests/live/prompt.out build/live/prompt.out && echo "live: prompt"
+
+live-jolt-code : all
+	@mkdir -p build/live
+	@$(LIVE) tests/live/jolt-code.st > build/live/jolt-code.out 2>&1; echo "exit $$?" >> build/live/jolt-code.out
+	@diff tests/live/jolt-code.out build/live/jolt-code.out && echo "live: Jolt code in methods"
+
+# The compiler replaces its own methods two times, and then compiles some files.
+
+live-self : all
+	@mkdir -p build/live
+	@$(LIVE) $(PURE) $(PURE) tests/live/self.st
+	@for each in $(SELF); do cmp build/live/$$each.c build/lib/$$each.c || exit 1; done; echo "live: the compiler replaced itself"
+
 run : all
 	@mkdir -p build/run
 	@$(BNC) $(FILE) -o build/run/$(basename $(notdir $(FILE))).c
 	@$(CC) $(CFLAGS) $(SHARED) build/run/$(basename $(notdir $(FILE))).c -lm -o build/run/$(basename $(notdir $(FILE))).so
 	@BIRNAM_PATH=build/lib:build/run $(BIRNAM) $(basename $(notdir $(FILE)))
 
+# the prompt
+
+live : all
+	@$(LIVE)
+
 clean :
 	rm -rf build
 
-.PHONY : all kernel test test-kernel run clean
+.PHONY : all kernel test test-kernel run live live-prompt live-jolt-code live-self clean

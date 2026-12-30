@@ -1,0 +1,373 @@
+{ import: Compiler }
+{ import: FlatGenerator }
+{ import: FlatTranslator }
+{ import: Smalltalk }
+
+{ include <stdio.h> }
+{ include <stdlib.h> }
+{ include <string.h> }
+
+"I compile source into the system that runs.  Names, slots and types are those of the live objects,
+ so a change that something else made is visible here."
+
+"---- the running system ----"
+
+LiveSystem : Object ()
+
+{ #define TEXT(OBJECT)	((struct bn_selector *)(OBJECT))->elements }
+
+LiveSystem isDefined: name		"a global name"
+{ return bn_boolean(bn_isDefined(TEXT(v_name))); }
+
+LiveSystem declare: name		{ return bn_declare(TEXT(v_name)); }	"answers the _assoc"
+LiveSystem at: name put: value		{ return bn_export(TEXT(v_name), v_value); }
+LiveSystem at: name			{ return bn_import(TEXT(v_name)); }
+
+LiveSystem isProvided: name		{ return bn_boolean(bn_isProvided(TEXT(v_name))); }
+LiveSystem hasLibrary: name		{ return bn_boolean(bn_findModule(TEXT(v_name)) != 0); }
+LiveSystem require: name		{ return bn_require(TEXT(v_name)); }
+LiveSystem provide: name		{ bn_provide(TEXT(v_name)); }
+LiveSystem withdraw: name		{ bn_withdraw(TEXT(v_name)); }
+
+"The slots of an object.  An object without slots is not an error here."
+
+LiveSystem slotsOf: anObject		[ ^[anObject _slotNames] onError: [:error | ^#()] ]
+
+LiveSystem parentOf: anObject		"the vtable that the object's vtable delegates to"
+{
+  return ((struct bn_vtable *)bn_vtable(v_anObject))->delegate;
+}
+
+LiveSystem closure: address arity: arity data: anObject
+{
+  oop closure= bn_closure0(0, v_anObject);
+  ((struct bn_closure *)closure)->method= (bn_code)(intptr_t)bn_integerValue(v_address);
+  ((struct bn_closure *)closure)->arity= (int)bn_integerValue(v_arity);
+  return closure;
+}
+
+LiveSystem block: address arity: arity data: anObject
+{
+  oop block= bn_block((bn_code)(intptr_t)bn_integerValue(v_address), (int)bn_integerValue(v_arity), bn_nil, bn_nil, 0, 0);
+  ((struct bn_block *)block)->closure.data= v_anObject;
+  return block;
+}
+
+LiveSystem isError: anObject		{ return bn_boolean(bn_isError(v_anObject)); }	"also for an object without the messages of Object"
+LiveSystem familyNameOf: anObject	{ const char *name= bn_familyName(v_anObject);  return bn_text(name, strlen(name)); }
+LiveSystem run: aClosure		{ return bn_call0(v_aClosure, bn_nil); }
+
+"---- the calls that led to a failure ----"
+
+"When a program gets an _error, the calls that led to it are gone.  So this keeps their names for
+ the last _error."
+
+LiveTrace : Object ( last calls )
+
+LiveTrace note: error		[ last := error.  calls := self calls ]
+LiveTrace handle: error		[ self note: error.  ^error ]
+LiveTrace callsOf: error	[ ^last == error ifTrue: [calls] ifFalse: [''] ]
+
+"The calls from the one that failed to the statements at the top level, without the compiler."
+
+LiveTrace calls
+{
+  struct bn_frame *frame= bn_context()->frame, *each= 0;
+  char *text= 0;
+  size_t size= 0;
+  oop answer= 0;
+  int count= 0;
+  FILE *out= open_memstream(&text, &size);
+  if (!out) return bn_text(0, 0);
+  for (each= frame;  each && strcmp(each->info->name, "handle:");  each= each->caller);
+  if (each) for (frame= each;  frame && !strcmp(frame->info->name, "handle:");  frame= frame->caller);
+  for (;  frame && count < 40;  frame= frame->caller, ++count)
+    {
+      if (!strcmp(frame->info->type, "LiveSystem") && !strcmp(frame->info->name, "run:")) break;
+      fprintf(out, "  %s:%d %s %s\n", frame->info->file, frame->line, frame->info->type, frame->info->name);
+    }
+  fclose(out);
+  answer= bn_text(text, size);
+  free(text);
+  return answer;
+}
+
+"---- names ----"
+
+LiveEncoder : Encoder ()
+
+"An assignment at the prompt can make a global name."
+
+LiveEncoder findTarget: name at: aPosition
+[
+    (methodType isNil and: [(scope find: name) isNil and: [compiler makesNames]])
+	ifTrue: [LiveSystem declare: name].
+    ^super findTarget: name at: aPosition
+]
+
+"The names in Jolt code that are variables of the method, or global names.  Jolt has its own
+ names, and those are errors later, if they are not defined."
+
+LiveEncoder variablesIn: code at: aPosition
+[
+    | forms names |
+    forms := [JoltReader readAll: code] onError: [:error | ^self error: error message asString at: aPosition].
+    names := IdentityDictionary new.
+    self findNames: forms in: names at: aPosition.
+    ^LiveJoltNames forms: forms names: names level: self level position: aPosition
+]
+
+LiveEncoder findNames: form in: names at: aPosition
+[
+    form isArray ifTrue: [^form do: [:each | self findNames: each in: names at: aPosition]].
+    (form isSymbol and: [(names includesKey: form) not and: [(scope find: form asString) notNil or: [LiveSystem isDefined: form asString]]])
+	ifTrue: [names at: form put: (self find: form asString at: aPosition)]
+]
+
+LiveJoltNames : Object ( forms names level position )
+
+LiveJoltNames forms: anArray names: aDictionary level: anInteger position: aPosition
+[
+    self := self new.
+    forms := anArray.
+    names := aDictionary.
+    level := anInteger.
+    position := aPosition.
+]
+
+LiveJoltNames placesIn: gen
+[
+    | places |
+    places := IdentityDictionary new.
+    names keysAndValuesDo: [:name :variable |
+	variable isSlot ifFalse: [places at: name put: (variable value: gen level: level)]].
+    ^LiveJolt forms: forms places: places position: position
+]
+
+"---- code ----"
+
+LiveGenerator : FlatGenerator (
+    compiler
+    actions	"the blocks that change the system or run statements, in order"
+)
+
+LiveGenerator for: aCompiler
+[
+    self := self new.
+    compiler := aCompiler.
+    actions := OrderedCollection new.
+]
+
+LiveGenerator actions			[ ^actions ]
+LiveGenerator globalNamed: name		[ ^LiveSystem declare: name ]
+LiveGenerator valueOfGlobal: name	[ ^LiveSystem at: name ]
+
+LiveGenerator blockFor: aCode
+[
+    ^LiveSystem block: aCode machineCode address arity: aCode arity data: aCode
+]
+
+"The machine code of an inner block exists before the code that contains its address."
+
+LiveGenerator install
+[
+    functions do: [:each |
+	each machineCode isNil
+	    ifTrue:
+	       [self finishLiterals: each.
+		each machineCode: (FlatTranslator translate: each for: compiler) install]].
+    ^functions last
+]
+
+LiveGenerator closure
+[
+    | last |
+    last := self install.
+    ^LiveSystem closure: last machineCode address arity: (last isVariadic ifTrue: [-1] ifFalse: [last arity]) data: last
+]
+
+LiveGenerator install: aMethodNode
+[
+    | closure |
+    closure := self closure.
+    actions add: [(self valueOfGlobal: aMethodNode typeName) _vtable methodAt: aMethodNode selector asSymbol put: closure]
+]
+
+LiveGenerator runExec: tag into: name
+[
+    | closure |
+    closure := self closure.
+    actions add: [compiler value: (LiveSystem run: closure)].
+    name notNil ifTrue: [actions add: [LiveSystem at: name put: compiler value]]
+]
+
+LiveGenerator require: name		[ actions add: [compiler require: name] ]
+LiveGenerator include: name		[]	"the names in a C header are for C code"
+
+LiveGenerator extern: text position: aPosition
+[
+    ^compiler error: 'C code between methods needs a compiled module' at: aPosition
+]
+
+"A new definition of a prototype.  If only slots were added, the prototype and its clones get them."
+
+LiveGenerator makePrototype: aNode	[ actions add: [self definePrototype: aNode] ]
+
+LiveGenerator definePrototype: aNode
+[
+    | base old added |
+    base := self valueOfGlobal: aNode base.
+    old := self valueOfGlobal: aNode name.
+    added := (aNode ownSlots collect: [:slot | slot asSymbol]) asArray.
+    old isNil
+	ifFalse:
+	   [(self can: old become: added from: base)
+		ifTrue:
+		   [| names |
+		    names := LiveSystem slotsOf: old.
+		    added do: [:name | (names includes: name) ifFalse: [old _addSlot: name]].
+		    ^self].
+	    compiler warn: aNode name, ' is a new prototype.  Objects that exist keep the old one' at: aNode position].
+    LiveSystem at: aNode name put: (base _slots: added)
+]
+
+LiveGenerator can: old become: added from: base
+[
+    | inherited |
+    (LiveSystem parentOf: old) == base _vtable ifFalse: [^false].
+    inherited := LiveSystem slotsOf: base.
+    (LiveSystem slotsOf: old) do: [:name | ((added includes: name) or: [inherited includes: name]) ifFalse: [^false]].
+    ^true
+]
+
+"---- the compiler ----"
+
+LiveCompiler : Compiler (
+    makesNames		"true if an assignment can make a global name"
+    value		"of the last statements"
+    failure		"the first _error of the compiler, or nil.  An _error answers itself to isNil, so use == "
+)
+
+LiveCompiler withSearchPaths: aCollection
+[
+    self := super withSearchPaths: aCollection.
+    program := OrderedCollection new.
+    makesNames := false.
+]
+
+LiveCompiler makesNames			[ ^makesNames ]
+LiveCompiler makesNames: aBoolean	[  makesNames := aBoolean ]
+
+LiveCompiler typeAt: name ifAbsent: aBlock
+[
+    | node |
+    (LiveSystem isDefined: name) ifFalse: [^aBlock value].
+    node := NameNode withName: name position: nil.
+    ^node slots: ((LiveSystem slotsOf: (LiveSystem at: name)) collect: [:slot | slot asString]); yourself
+]
+
+NameNode slots: names			[  slots := names ]
+
+LiveCompiler addMethod: aNode		[ self addNode: aNode ]
+LiveCompiler addType: aNode		[ self addName: aNode ]
+LiveCompiler addDefinition: aNode	[ self addName: aNode ]
+
+"A method can use a name that the file defines later."
+
+LiveCompiler addName: aNode
+[
+    including ifTrue: [^self].
+    LiveSystem declare: aNode name.
+    aNode external: false.
+    program add: aNode
+]
+
+"An imported module runs at once: the source after the import needs its names."
+
+LiveCompiler import: name		[ self require: (name withoutSuffix: '.st') ]
+LiveCompiler include: name		[ self import: name ]
+
+LiveCompiler require: name
+[
+    | loader |
+    ((LiveSystem isProvided: name) or: [LiveSystem hasLibrary: name]) ifTrue: [^LiveSystem require: name].
+    LiveSystem provide: name.
+    loader := LiveCompiler withSearchPaths: searchPaths.
+    value := loader load: (self findFile: name).
+    value isError ifTrue: [LiveSystem withdraw: name].
+    ^value
+]
+
+"These answer an _error if the source is not correct, or if its statements answer one.  A program
+ can look at the errors of its own calls, so no handler is active while its statements run."
+
+LiveCompiler load: fileName		"compile and run a source file"
+[
+    self compiling: [self input: fileName].
+    ^self run
+]
+
+LiveCompiler compiling: aBlock		"stop at the first error"
+[
+    failure == nil ifFalse: [^self].
+    aBlock onError: [:error | self fail: error.  ^self]
+]
+
+LiveCompiler fail: error
+[
+    LiveTrace note: error.
+    failure := error.
+    ^nil
+]
+
+LiveCompiler run
+[
+    | nodes |
+    nodes := program.
+    program := OrderedCollection new.
+    value := nil.
+    nodes do: [:node |
+	| gen |
+	gen := LiveGenerator for: self.
+	self compiling:
+	   [node encode: (LiveEncoder for: self).
+	    node genDeclaration: gen.
+	    node genImplementation: gen.
+	    node genInitialisation: gen].
+	failure == nil
+	    ifTrue:
+	       [gen actions do: [:action |
+		    | answer |
+		    answer := action value.
+		    (LiveSystem isError: answer) ifTrue: [^answer]]]].
+    ^failure == nil ifTrue: [value] ifFalse: [failure]
+]
+
+LiveCompiler value		[ ^value ]
+LiveCompiler value: anObject	[ ^value := anObject ]
+
+"The text of one declaration, or of statements."
+
+LiveCompiler declare: aString named: aName
+[
+    self compiling: [self parse: aString named: aName with: [parser parse]].
+    ^self run
+]
+
+LiveCompiler evaluate: aString named: aName
+[
+    self compiling: [self parse: '[', aString, '\n]' named: aName with: [parser parseExec]].
+    ^self run
+]
+
+LiveCompiler parse: aString named: aName with: aBlock
+[
+    | node |
+    parser := Parser on: (ScannerContext on: aString named: aName) notifying: self.
+    node := aBlock value.
+    parser atEndOfSource ifFalse: [^parser error: 'syntax error'].
+    parser := nil.
+    node notNil ifTrue: [node addTo: self]
+]
+
+Parser atEndOfSource		[ ^type isNil ]

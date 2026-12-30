@@ -120,6 +120,7 @@ void bn_method(oop vtable, const char *selector, oop closure);	/* sends #methodA
 oop bn_export(const char *name, oop value);
 oop bn_import(const char *name);			/* an _error if the name is not defined */
 oop bn_global(const char *name);			/* the _assoc that holds the value, or an _error */
+int bn_isDefined(const char *name);
 oop bn_declare(const char *name);			/* the same, but a new name gets the value nil */
 const char *bn_familyName(oop object);			/* the global name of the nearest prototype.  A name without _ is better */
 
@@ -129,6 +130,10 @@ const char *bn_familyName(oop object);			/* the global name of the nearest proto
 
 oop bn_load(const char *fileName);
 oop bn_require(const char *name);
+const char *bn_findModule(const char *name);		/* the path name of the library, or 0 */
+int  bn_isProvided(const char *name);			/* true if a module with this name is there, or starts */
+void bn_provide(const char *name);			/* the module is there, but not from a library */
+void bn_withdraw(const char *name);			/* the next bn_require() loads it again */
 
 /* ---- calls ---- */
 
@@ -263,6 +268,12 @@ static inline int bn_test(oop value)
  * the messages #_slotAt: and #_slotAt:put:, and so must everything else. */
 
 void bn_initObjects(void);
+
+/* ---- machine code (code.c) ---- */
+
+void *bn_codeAllocate(size_t size);		/* memory that the processor can execute.  Stops the program if there is none */
+void  bn_codeWrite(void *to, const void *from, size_t size);	/* the only way to change it */
+void  bn_codeFree(void *code);
 
 /* ---- the collector (collector.c) ---- */
 

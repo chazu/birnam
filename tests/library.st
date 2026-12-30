@@ -2,8 +2,6 @@
 
 { import: st80 }
 
-{ include <errno.h> }
-{ include <stdio.h> }
 
 "Object gives us full implementations of the intrinsic and literal
  types: object nil true false integer character vector string
@@ -681,13 +679,12 @@
     'Smalltalk ' put.
 
     '1 ' put.
-    Smalltalk argumentVector print.
-    Smalltalk arguments print.
+    (Smalltalk argumentCount > 0) print.
+    (Smalltalk arguments size = (Smalltalk argumentCount - 1)) print.
     ' ' put.
 
     '2 ' put.
-    { if (!fopen("/this/file/does/not/exist", "r")) errno= ENOENT; }.
-    Smalltalk osErrorString print.
+    (Smalltalk osErrorString: 2) print.
     ' ' put.
 
     'ok' putln.

@@ -68,7 +68,10 @@ LocalReturnNode encode: encoder
 
 "I represent C code inside a method.  Its variables are v_self and v_NAME."
 
-PrimitiveNode : ParseNode ( code )
+PrimitiveNode : ParseNode (
+    code
+    variables		"what the encoder finds in the code, or nil"
+)
 
 PrimitiveNode withCode: aString position: aPosition
 [
@@ -76,11 +79,18 @@ PrimitiveNode withCode: aString position: aPosition
     code := aString.
 ]
 
-PrimitiveNode encode: encoder	[ location := encoder push ]
+PrimitiveNode code		[ ^code ]
+PrimitiveNode variables		[ ^variables ]
+
+PrimitiveNode encode: encoder
+[
+    location := encoder push.
+    variables := encoder variablesIn: code at: position.
+]
 
 PrimitiveNode generate: gen
 [
-    gen debugLine: position; primitive: code; loadNil: location.
+    gen debugLine: position; primitive: self; loadNil: location.
 ]
 
 
@@ -223,7 +233,7 @@ BlockNode genImplementation: gen in: aMethodNode
 BlockNode genInitialisation: gen
 [
     scope needsOuterScope
-	ifFalse: [gen initialiseLiteral: tag with: (gen block: self outer: 'bn_nil' state: 'bn_nil' home: '0, 0')].
+	ifFalse: [gen initialiseBlock: self].
     scope blocks do: [:block | block genInitialisation: gen].
 ]
 

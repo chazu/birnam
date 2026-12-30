@@ -32,6 +32,14 @@ ScannerContext onFileNamed: pathName
     stream := file fileContents readStream.
 ]
 
+ScannerContext on: aString named: aName
+[
+    self := super new.
+    file := aName.
+    line := 1.
+    stream := aString readStream.
+]
+
 ScannerContext file	[ ^file ]
 ScannerContext line	[ ^line ]
 ScannerContext atEnd	[ ^stream atEnd ]
